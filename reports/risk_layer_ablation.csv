@@ -1,6 +1,8 @@
-configuration,return_pct,sharpe,max_dd_pct,ann_vol_pct,win_rate_pct,trades
-Full Risk Layer (Locked),14.77,0.398,-11.45,5.34,52.9,34
-No Volatility Veto,13.17,0.359,-11.32,5.35,51.4,35
-No Hard Stop (25% wide),14.66,0.912,-3.3,2.18,83.3,12
-No Loss Pauses / Breaker,14.77,0.398,-11.45,5.34,52.9,34
-"Unrisked Signals (95% Fixed, No Stops)",84.96,0.948,-14.07,9.83,83.3,12
+configuration,return_pct,sharpe,max_dd_pct,ann_vol_pct,win_rate_pct,trades,halted
+Fixed 60% · All controls on,20.73,0.517,-11.89,5.53,54.8,31,False
+Remove volatility veto only,20.22,0.503,-11.9,5.57,54.5,33,False
+Remove hard stop only,41.79,0.863,-9.88,6.02,85.0,20,False
+Remove trailing stop only,44.71,0.889,-11.75,6.19,55.6,18,False
+Remove daily/monthly pauses only,22.52,0.547,-11.88,5.63,56.2,32,False
+Remove circuit breaker only,20.73,0.517,-11.89,5.53,54.8,31,False
+"All controls off (signals only, 60%)",54.17,1.008,-9.6,6.37,83.3,12,False

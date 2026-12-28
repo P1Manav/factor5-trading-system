@@ -128,13 +128,16 @@ def _render_suite(
         2, 1, figsize=(11.2, 5.8), sharex=True, gridspec_kw={"height_ratios": [2.2, 1], "hspace": 0.14}
     )
     ax1.plot(eq_df.index, eq_df["equity"], color=pal["accent"], lw=1.9, label="Factor5 net of costs")
-    ax1.plot(eq_df.index, eq_df["bh_equity"], color=pal["secondary"], lw=1.25, ls="--", label=f"{sym} buy and hold")
+    if "em_equity" in eq_df.columns:
+        avg_exp = float(eq_df["exposure_pct"].mean())
+        ax1.plot(eq_df.index, eq_df["em_equity"], color=pal["pos"], lw=1.25, ls="-.", alpha=0.9, label=f"Exposure-matched ({avg_exp:.1f}% {sym})")
+    ax1.plot(eq_df.index, eq_df["bh_equity"], color=pal["secondary"], lw=1.15, ls="--", label=f"{sym} buy and hold")
     ax1.axvspan(ho_ts, eq_df.index[-1], color=pal["holdout_fill"], alpha=0.09, label="Unseen holdout 2025–2026")
     ax1.axvline(ho_ts, color=pal["holdout_line"], ls=":", lw=1.0, alpha=0.8)
-    ax1.set_title(f"Portfolio value and drawdown — {sym} (2020–2026)")
+    ax1.set_title(f"Portfolio value and drawdown — {sym} (2020–2026, total return)")
     ax1.set_ylabel("Value ($)")
     ax1.yaxis.set_major_formatter("${x:,.0f}")
-    ax1.legend(loc="upper left", ncol=3)
+    ax1.legend(loc="upper left", ncol=2)
 
     bh_dd = ((eq_df["bh_equity"] - eq_df["bh_equity"].cummax()) / eq_df["bh_equity"].cummax()) * 100.0
     ax2.fill_between(eq_df.index, eq_df["drawdown_pct"], 0, color=pal["neg"], alpha=0.22, label="Factor5 drawdown")

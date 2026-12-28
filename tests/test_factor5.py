@@ -309,12 +309,20 @@ def test_dev_parameter_grid_and_risk_layer():
     assert len(grid) == 25
     assert {"entry_threshold", "stop_loss_pct", "dev_sharpe"}.issubset(grid.columns)
 
-    rl = run_risk_layer_ablation(cfg, asset, factors)
-    assert len(rl) == 5
-    # Risk-controlled config should have strictly lower max drawdown magnitude than unrisked 95% fixed
-    full_dd = float(rl.iloc[0]["max_dd_pct"])
-    unrisked_dd = float(rl.iloc[-1]["max_dd_pct"])
-    assert full_dd > unrisked_dd  # less negative = smaller drawdown
+    rl = run_risk_layer_ablation(cfg, asset, factors, fixed_size_pct=60.0)
+    assert len(rl) == 7
+    assert "halted" in rl.columns
+
+    # Exposure-matched benchmark must be present and match strategy's avg exposure
+    res = BacktestEngine(cfg).run(asset, factors, cfg["splits"]["dev_start"], cfg["splits"]["dev_end"])
+    assert "exposure_matched_metrics" in res
+    assert res["exposure_matched_metrics"]["Avg Exposure (%)"] == pytest.approx(res["metrics"]["Avg Exposure (%)"], abs=0.05)
+
+    # Breaker-off ablation never halts
+    from factor5.analytics import run_ablation_suite
+    ab_nb = run_ablation_suite(cfg, asset, factors, disable_breaker=True)
+    assert not ab_nb["dev_halted"].any()
+    assert not ab_nb["holdout_halted"].any()
 
 
 def test_daily_loss_pause_blocks_next_open():

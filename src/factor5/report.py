@@ -1,4 +1,4 @@
-"""Persist CSVs, JSON summary, 8 charts, interactive HTML dashboard, and Markdown report."""
+"""Persist CSVs, JSON summary, dual-theme charts, interactive dashboard, and Markdown report."""
 from __future__ import annotations
 
 import json
@@ -23,16 +23,20 @@ def _df_to_md(df: pd.DataFrame) -> str:
         cells = []
         for h in headers:
             v = row[h]
-            if isinstance(v, (int, np.integer)):
+            if isinstance(v, (bool, np.bool_)):
+                cells.append("Yes" if v else "No")
+            elif isinstance(v, (int, np.integer)):
                 cells.append(str(int(v)))
             elif isinstance(v, float):
                 hl = str(h).lower()
-                if float(v).is_integer() and hl in (
+                if np.isnan(v):
+                    cells.append("-")
+                elif float(v).is_integer() and hl in (
                     "year", "month", "trades", "dev_trades", "holdout_trades",
                     "days", "samples", "count", "same_day_exits",
                 ):
                     cells.append(str(int(v)))
-                elif "sharpe" in hl or "delta" in hl or "ic" in hl:
+                elif "sharpe" in hl or "delta" in hl or "ic" in hl or "sortino" in hl:
                     cells.append(f"{v:.3f}")
                 else:
                     cells.append(f"{v:.2f}")
@@ -40,6 +44,34 @@ def _df_to_md(df: pd.DataFrame) -> str:
                 cells.append(str(v))
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
+
+
+def _targets_table(dev_res: Dict[str, Any], ho_res: Dict[str, Any], full_res: Dict[str, Any]) -> pd.DataFrame:
+    rows = []
+    for seg, res in [("Dev", dev_res), ("Holdout", ho_res), ("Full", full_res)]:
+        t = res["targets"]
+        for p in ("daily", "weekly", "monthly"):
+            d = t[p]
+            rows.append(
+                {
+                    "Segment": seg,
+                    "Period": p.title(),
+                    "Target (%)": d["target_pct"],
+                    "Avg Actual (%)": d["avg_return_pct"],
+                    "Hits": f"{d['hit_count']}/{d['periods']}",
+                    "Hit Rate (%)": d["hit_rate_pct"],
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def _monthly_pivot_df(monthly_df: pd.DataFrame) -> pd.DataFrame:
+    names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    piv = monthly_df.pivot(index="year", columns="month", values="strategy_return_pct").reindex(columns=range(1, 13))
+    piv.columns = names
+    piv.index.name = "Year"
+    out = piv.reset_index()
+    return out
 
 
 def write_all_outputs(
@@ -68,6 +100,9 @@ def write_all_outputs(
     latest_signal: Dict[str, Any] | None = None,
     reconciliation: Dict[str, Any] | None = None,
     risk_layer_df: pd.DataFrame | None = None,
+    ablation_nb_df: pd.DataFrame | None = None,
+    block_bootstrap_dev: Dict[str, Any] | None = None,
+    block_bootstrap_holdout: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     sym = cfg["product"]["symbol"]
@@ -75,10 +110,13 @@ def write_all_outputs(
     dev_grid_df = dev_grid_df if dev_grid_df is not None else pd.DataFrame()
     vix_df = vix_df if vix_df is not None else pd.DataFrame()
     risk_layer_df = risk_layer_df if risk_layer_df is not None else pd.DataFrame()
+    ablation_nb_df = ablation_nb_df if ablation_nb_df is not None else pd.DataFrame()
     relative_risk = relative_risk or {}
     vix_summary = vix_summary or {}
     latest_signal = latest_signal or {}
     reconciliation = reconciliation or {}
+    block_bootstrap_dev = block_bootstrap_dev or {}
+    block_bootstrap_holdout = block_bootstrap_holdout or {}
 
     # Save tabular artifacts
     full_res["equity_curve"].to_csv(out_dir / "equity_curve.csv")
@@ -87,6 +125,8 @@ def write_all_outputs(
     annual_df.to_csv(out_dir / "annual_returns.csv", index=False)
     monthly_df.to_csv(out_dir / "monthly_returns.csv", index=False)
     ablation_df.to_csv(out_dir / "ablation.csv", index=False)
+    if not ablation_nb_df.empty:
+        ablation_nb_df.to_csv(out_dir / "ablation_breaker_off.csv", index=False)
     cost_df.to_csv(out_dir / "cost_sensitivity.csv", index=False)
     stress_df.to_csv(out_dir / "stress_tests.csv", index=False)
     regime_df.to_csv(out_dir / "regime_breakdown.csv", index=False)
@@ -106,7 +146,7 @@ def write_all_outputs(
         out_dir=out_dir,
         cfg=cfg,
         full_res=full_res,
-        ablation_df=ablation_df,
+        ablation_df=ablation_nb_df if not ablation_nb_df.empty else ablation_df,
         monthly_df=monthly_df,
         corr_df=corr_df,
         regime_df=regime_df,
@@ -119,15 +159,22 @@ def write_all_outputs(
     summary = {
         "product": cfg["product"],
         "splits": cfg["splits"],
+        "costs": cfg["costs"],
         "dev_metrics": dev_res["metrics"],
         "dev_benchmark": dev_res["benchmark_metrics"],
+        "dev_exposure_matched": dev_res["exposure_matched_metrics"],
         "holdout_metrics": holdout_res["metrics"],
         "holdout_benchmark": holdout_res["benchmark_metrics"],
+        "holdout_exposure_matched": holdout_res["exposure_matched_metrics"],
         "full_metrics": full_res["metrics"],
         "full_benchmark": full_res["benchmark_metrics"],
-        "targets_full": full_res["targets"],
+        "full_exposure_matched": full_res["exposure_matched_metrics"],
+        "targets_dev": dev_res["targets"],
         "targets_holdout": holdout_res["targets"],
+        "targets_full": full_res["targets"],
         "block_bootstrap": block_bootstrap,
+        "block_bootstrap_dev": block_bootstrap_dev,
+        "block_bootstrap_holdout": block_bootstrap_holdout,
         "monte_carlo": {k: v for k, v in monte_carlo.items() if k != "mdd_distribution"},
         "cash_yield_comparison": cash_yield_cmp,
         "relative_risk": relative_risk,
@@ -144,7 +191,7 @@ def write_all_outputs(
         summary=summary,
         chart_suites=chart_suites,
         trades_df=full_res["trades"],
-        ablation_df=ablation_df,
+        ablation_df=ablation_nb_df if not ablation_nb_df.empty else ablation_df,
         annual_df=annual_df,
         cost_df=cost_df,
         stress_df=stress_df,
@@ -154,84 +201,79 @@ def write_all_outputs(
         exit_df=exit_df,
         dev_grid_df=dev_grid_df,
         risk_layer_df=risk_layer_df,
+        ablation_locked_df=ablation_df,
     )
 
-    comp_df = pd.DataFrame(
-        [
+    comp_rows = []
+    for label, res in [
+        (f"Dev ({cfg['splits']['dev_start']} -> {cfg['splits']['dev_end']})", dev_res),
+        (f"Holdout ({cfg['splits']['holdout_start']} -> {cfg['splits']['holdout_end']}, seen)", holdout_res),
+        (f"Full ({cfg['splits']['dev_start']} -> {cfg['splits']['holdout_end']})", full_res),
+    ]:
+        m, em, bh = res["metrics"], res["exposure_matched_metrics"], res["benchmark_metrics"]
+        comp_rows.append(
             {
-                "Segment": f"Dev ({cfg['splits']['dev_start']} -> {cfg['splits']['dev_end']})",
-                "Return (%)": dev_res["metrics"]["Total Return (%)"],
-                "B&H (%)": dev_res["benchmark_metrics"]["Total Return (%)"],
-                "Sharpe": dev_res["metrics"]["Sharpe Ratio"],
-                "B&H Sharpe": dev_res["benchmark_metrics"]["Sharpe Ratio"],
-                "Max DD (%)": dev_res["metrics"]["Max Drawdown (%)"],
-                "B&H DD (%)": dev_res["benchmark_metrics"]["Max Drawdown (%)"],
-                "Win (%)": dev_res["metrics"]["Win Rate (%)"],
-                "Trades": int(dev_res["metrics"]["Total Trades"]),
-            },
-            {
-                "Segment": f"UNSEEN Holdout ({cfg['splits']['holdout_start']} -> {cfg['splits']['holdout_end']})",
-                "Return (%)": holdout_res["metrics"]["Total Return (%)"],
-                "B&H (%)": holdout_res["benchmark_metrics"]["Total Return (%)"],
-                "Sharpe": holdout_res["metrics"]["Sharpe Ratio"],
-                "B&H Sharpe": holdout_res["benchmark_metrics"]["Sharpe Ratio"],
-                "Max DD (%)": holdout_res["metrics"]["Max Drawdown (%)"],
-                "B&H DD (%)": holdout_res["benchmark_metrics"]["Max Drawdown (%)"],
-                "Win (%)": holdout_res["metrics"]["Win Rate (%)"],
-                "Trades": int(holdout_res["metrics"]["Total Trades"]),
-            },
-            {
-                "Segment": f"Full ({cfg['splits']['dev_start']} -> {cfg['splits']['holdout_end']})",
-                "Return (%)": full_res["metrics"]["Total Return (%)"],
-                "B&H (%)": full_res["benchmark_metrics"]["Total Return (%)"],
-                "Sharpe": full_res["metrics"]["Sharpe Ratio"],
-                "B&H Sharpe": full_res["benchmark_metrics"]["Sharpe Ratio"],
-                "Max DD (%)": full_res["metrics"]["Max Drawdown (%)"],
-                "B&H DD (%)": full_res["benchmark_metrics"]["Max Drawdown (%)"],
-                "Win (%)": full_res["metrics"]["Win Rate (%)"],
-                "Trades": int(full_res["metrics"]["Total Trades"]),
-            },
-        ]
-    )
-
-    tf = full_res["targets"]
-    tgt_df = pd.DataFrame(
-        [
-            {"Period": "Daily", "Target (%)": tf["daily"]["target_pct"], "Avg Actual (%)": tf["daily"]["avg_return_pct"], "Hits": f"{tf['daily']['hit_count']}/{tf['daily']['periods']}", "Hit Rate (%)": tf["daily"]["hit_rate_pct"]},
-            {"Period": "Weekly", "Target (%)": tf["weekly"]["target_pct"], "Avg Actual (%)": tf["weekly"]["avg_return_pct"], "Hits": f"{tf['weekly']['hit_count']}/{tf['weekly']['periods']}", "Hit Rate (%)": tf["weekly"]["hit_rate_pct"]},
-            {"Period": "Monthly", "Target (%)": tf["monthly"]["target_pct"], "Avg Actual (%)": tf["monthly"]["avg_return_pct"], "Hits": f"{tf['monthly']['hit_count']}/{tf['monthly']['periods']}", "Hit Rate (%)": tf["monthly"]["hit_rate_pct"]},
-        ]
-    )
+                "Segment": label,
+                "Factor5 (%)": m["Total Return (%)"],
+                "Exp-Matched (%)": em["Total Return (%)"],
+                "B&H (%)": bh["Total Return (%)"],
+                "Sharpe": m["Sharpe Ratio"],
+                "EM Sharpe": em["Sharpe Ratio"],
+                "B&H Sharpe": bh["Sharpe Ratio"],
+                "Sortino": m["Sortino Ratio"],
+                "Max DD (%)": m["Max Drawdown (%)"],
+                "EM DD (%)": em["Max Drawdown (%)"],
+                "B&H DD (%)": bh["Max Drawdown (%)"],
+                "Win (%)": m["Win Rate (%)"],
+                "Trades": int(m["Total Trades"]),
+                "Avg Exp (%)": m["Avg Exposure (%)"],
+            }
+        )
+    comp_df = pd.DataFrame(comp_rows)
 
     factor_rows = [
-        {"Factor": k, "Weight": cfg["factors"]["weights"][k], "Bonus": FACTOR_METADATA[k]["is_bonus"], "Formula": FACTOR_METADATA[k]["formula"]}
+        {"Factor": k, "Weight": cfg["factors"]["weights"][k], "Cross-Asset": FACTOR_METADATA[k]["is_bonus"], "Formula": FACTOR_METADATA[k]["formula"]}
         for k in FACTOR_NAMES
     ]
 
-    ev_c = tf["limit_event_counts"]
+    fm = full_res["metrics"]
+    ho_ci = block_bootstrap_holdout.get("strategy_sharpe_ci95", [0, 0])
+    dev_ci = block_bootstrap_dev.get("strategy_sharpe_ci95", [0, 0])
+    full_ci = block_bootstrap.get("strategy_sharpe_ci95", [0, 0])
+    ho_covers_zero = "yes" if (ho_ci[0] <= 0 <= ho_ci[1]) else "no"
+    full_covers_zero = "yes" if (full_ci[0] <= 0 <= full_ci[1]) else "no"
+
+    # Dev sensitivity grid summary (computed directly, no hand-typed adjectives)
+    grid_neg = int((dev_grid_df["dev_sharpe"] < 0).sum()) if not dev_grid_df.empty else 0
+    grid_tot = int(len(dev_grid_df)) if not dev_grid_df.empty else 0
+    grid_min = float(dev_grid_df["dev_sharpe"].min()) if not dev_grid_df.empty else 0.0
+    grid_max = float(dev_grid_df["dev_sharpe"].max()) if not dev_grid_df.empty else 0.0
+
+    rt_bps = (float(cfg["costs"]["commission_pct"]) * 100.0 + float(cfg["costs"]["slippage_bps"])) * 2.0
     lim = cfg["targets_and_limits"]
+    ev_c = full_res["targets"]["limit_event_counts"]
+
     md_parts = [
         f"# Backtest Report — Factor5 Trading Decision System ({sym})",
         "",
-        f"- **Product / Market:** `{sym}` — {cfg['product']['market']}",
-        f"- **Bonus Cross-Asset Signal:** `{cfg['product']['credit_risk_symbol']}` / `{cfg['product']['treasury_symbol']}` credit risk-appetite z-score",
-        f"- **Warmup:** 2019 (strictly excluded) | **Dev:** `{cfg['splits']['dev_start']} → {cfg['splits']['dev_end']}` | **Unseen Holdout:** `{cfg['splits']['holdout_start']} → {cfg['splits']['holdout_end']}`",
-        f"- **Costs:** {cfg['costs']['commission_pct']:.2f}% commission + {cfg['costs']['slippage_bps']:.1f} bps slippage per side (~{(cfg['costs']['commission_pct']*100 + cfg['costs']['slippage_bps'])*2:.0f} bps round-trip)",
-        "- **Execution:** Signal at bar `t` Close → fill at bar `t+1` Open (zero lookahead)",
-        f"- **Accounting Reconciliation:** Initial `${reconciliation.get('initial_capital',0):,.2f}` + Closed P&L `${reconciliation.get('sum_closed_pnl',0):,.2f}` + Open `${reconciliation.get('open_unrealized_pnl',0):,.2f}` vs Final `${reconciliation.get('final_equity',0):,.2f}` (diff `${reconciliation.get('rounding_diff',0):+.4f}`, PASS=`{reconciliation.get('passed')}`)",
-        "- **Interactive Dashboard:** Open [`dashboard.html`](dashboard.html) in any browser (zero CDN dependencies)",
+        f"- **Product / Market:** `{sym}` — {cfg['product']['market']} (total-return OHLC scaled by `Adj Close / Close`)",
+        f"- **Cross-Asset Signal:** `{cfg['product']['credit_risk_symbol']}` / `{cfg['product']['treasury_symbol']}` total-return ratio momentum z-score (note: mixes credit spread risk with interest-rate/duration risk)",
+        f"- **Splits:** Warmup `2019` | Dev `{cfg['splits']['dev_start']} → {cfg['splits']['dev_end']}` | Holdout `{cfg['splits']['holdout_start']} → {cfg['splits']['holdout_end']}` (already seen during prior checks; not retuned after viewing)",
+        f"- **Costs:** `{cfg['costs']['commission_pct']:.2f}%` commission + `{cfg['costs']['slippage_bps']:.1f}` bps slippage per side (`{rt_bps:.0f}` bps round-trip)",
+        "- **Execution:** Signal at bar `t` close fills at bar `t+1` open (zero lookahead)",
+        f"- **Accounting Check:** Initial `${reconciliation.get('initial_capital',0):,.2f}` + closed P&L `${reconciliation.get('sum_closed_pnl',0):,.2f}` + open `${reconciliation.get('open_unrealized_pnl',0):,.2f}` vs final `${reconciliation.get('final_equity',0):,.2f}` (rounding diff `${reconciliation.get('rounding_diff',0):+.4f}`, PASS=`{reconciliation.get('passed')}`)",
+        "- **Interactive View:** [`dashboard.html`](dashboard.html)",
         "",
-        "## 1. Performance Summary",
+        "## 1. Performance Summary (Strategy vs Exposure-Matched vs Buy & Hold)",
+        "",
+        "The **exposure-matched (`EM`)** benchmark holds a constant `SPY` weight equal to the strategy's average exposure in that segment, with the remainder in 0% cash (daily rebalanced). Low beta and lower drawdown relative to 100% buy-and-hold mostly reflect lower average market exposure.",
         "",
         _df_to_md(comp_df),
         "",
-        "### Benchmark-Relative Risk Metrics (Full Span)",
-        "",
-        f"- **Market Beta vs `{sym}`:** `{relative_risk.get('beta')}` | **Ann. Volatility:** `{full_res['metrics']['Annualized Volatility (%)']:.2f}%` vs `{full_res['benchmark_metrics']['Annualized Volatility (%)']:.2f}%` B&H",
-        f"- **Monthly Upside / Downside Capture:** `{relative_risk.get('monthly_upside_capture_pct')}%` / `{relative_risk.get('monthly_downside_capture_pct')}%`",
-        f"- **Ulcer Index:** `{relative_risk.get('ulcer_index')}` | **Max DD Duration:** `{relative_risk.get('max_dd_duration_days')}` trading days",
-        f"- **Avg Exposure:** `{relative_risk.get('avg_exposure_pct')}%` (nonzero mean `{relative_risk.get('avg_nonzero_exposure_pct')}%`, max `{relative_risk.get('max_exposure_pct')}%`)",
-        f"- **Streaks:** Longest win `{relative_risk.get('max_win_streak')}` trades | Longest loss `{relative_risk.get('max_loss_streak')}` trades",
+        f"- **Market beta vs `{sym}` (full):** `{relative_risk.get('beta')}` | **Ann. vol:** `{fm['Annualized Volatility (%)']:.2f}%` vs `{full_res['benchmark_metrics']['Annualized Volatility (%)']:.2f}%` B&H",
+        f"- **Monthly upside / downside capture vs B&H:** `{relative_risk.get('monthly_upside_capture_pct')}%` / `{relative_risk.get('monthly_downside_capture_pct')}%`",
+        f"- **Ulcer index:** `{relative_risk.get('ulcer_index')}` | **Max DD duration:** `{relative_risk.get('max_dd_duration_days')}` trading days",
+        f"- **Sharpe 95% block-bootstrap CI (2,000×, 20d blocks):** Dev `{dev_ci}` | Holdout `{ho_ci}` (covers zero: **{ho_covers_zero}**, only `{int(holdout_res['metrics']['Total Trades'])}` trades) | Full `{full_ci}` (covers zero: **{full_covers_zero}**)",
         "",
         "![Equity and Drawdown](charts/equity_and_drawdown.png)",
         "",
@@ -239,24 +281,39 @@ def write_all_outputs(
         "",
         _df_to_md(pd.DataFrame(factor_rows)),
         "",
-        "## 3. Profit Targets, Limits & Exit-Type Forensics",
+        "## 3. Profit Targets, Triggers & Actual Losses",
         "",
-        _df_to_md(tgt_df),
+        f"- **Stop-loss trigger:** `-{cfg['strategy']['stop_loss_pct']:.1f}%` (trigger only; gaps and costs push realized losses past it). Actual worst trade: **`{fm['Worst Trade (%)']:.2f}%`** (`{fm['Trades Worse Than Stop Trigger']}` trades exceeded `-2.5%`).",
+        f"- **Target risk per trade:** `{cfg['strategy']['risk_per_trade_pct']:.1f}%` of equity (target only; conviction scaling, gaps and costs exceed it). Actual worst loss as % of pre-entry equity: **`{fm['Worst Equity Loss (%)']:.2f}%`** (`{fm['Trades Worse Than Target Risk']}` trades exceeded `-1.5%`).",
+        f"- **Daily pause (`-{lim['daily_loss_limit_pct']:.1f}%`, blocks next session open):** `{ev_c.get('DAILY_LOSS_LIMIT', 0)}` events | **Monthly pause (`-{lim['monthly_loss_limit_pct']:.1f}%`):** `{ev_c.get('MONTHLY_LOSS_LIMIT', 0)}` events | **Overall DD circuit breaker (`-{lim['max_overall_drawdown_pct']:.1f}%`):** `{fm['Circuit Breaker Triggered']}` | **Vol vetoes:** `{fm['Vetoed Signals']}`",
         "",
-        f"- **Max loss per trade:** `-{cfg['strategy']['stop_loss_pct']:.1f}%` | **Daily pause (`-{lim['daily_loss_limit_pct']:.1f}%`):** {ev_c.get('DAILY_LOSS_LIMIT', 0)} | **Monthly pause (`-{lim['monthly_loss_limit_pct']:.1f}%`):** {ev_c.get('MONTHLY_LOSS_LIMIT', 0)} | **Circuit breaker (`-{lim['max_overall_drawdown_pct']:.1f}%`):** {full_res['metrics']['Circuit Breaker Triggered']}",
-        f"- **Volatility-vetoed entry signals:** {full_res['metrics']['Vetoed Signals']} | **Total commissions:** ${full_res['metrics']['Total Commissions ($)']:,.2f}",
+        _df_to_md(_targets_table(dev_res, holdout_res, full_res)),
+        "",
+        "### Exit-Type Forensics (Full Span)",
         "",
         _df_to_md(exit_df),
         "",
-        "## 4. Profit by Year & Market Regime",
+        "## 4. Profit by Year & Month",
         "",
         _df_to_md(annual_df),
         "",
-        _df_to_md(regime_df),
+        _df_to_md(_monthly_pivot_df(monthly_df)),
         "",
         "![Monthly Returns Heatmap](charts/monthly_returns_heatmap.png)",
         "",
-        "## 5. Ablation, Correlation & Multi-Horizon Rank IC",
+        "### Performance by Market Regime (Full Span)",
+        "",
+        _df_to_md(regime_df),
+        "",
+        "## 5. Ablation Studies (Breaker-Off vs Locked Rules)",
+        "",
+        "Use the **breaker-off table** to compare factor value without permanent-halt confounding (`max_overall_drawdown_pct` disabled). The locked-rules table below it marks runs that halted permanently.",
+        "",
+        "### 5a. Factor Ablation — Breaker Off",
+        "",
+        _df_to_md(ablation_nb_df),
+        "",
+        "### 5b. Factor Ablation — Locked Rules (Halts Marked)",
         "",
         _df_to_md(ablation_df),
         "",
@@ -270,43 +327,43 @@ def write_all_outputs(
         "",
         "## 6. External CBOE `^VIX` Cross-Check",
         "",
-        f"- **Correlation (`^VIX` vs `volatility_regime`):** `{vix_summary.get('corr_vix_vs_vol_regime')}` (expected strongly negative)",
-        f"- **Correlation (`^VIX` vs 20D Realized Vol):** `{vix_summary.get('corr_vix_vs_rv20')}`",
-        f"- **Avg `^VIX` when vetoed vs otherwise:** `{vix_summary.get('avg_vix_when_vetoed')}` vs `{vix_summary.get('avg_vix_otherwise')}` ({vix_summary.get('vix_gt_30_days')} days with `VIX >= 30`)",
+        f"- **Correlation (`^VIX` vs `volatility_regime`):** `{vix_summary.get('corr_vix_vs_vol_regime')}` | **`^VIX` vs 20D realized vol:** `{vix_summary.get('corr_vix_vs_rv20')}`",
+        f"- **Avg `^VIX` when vetoed vs otherwise:** `{vix_summary.get('avg_vix_when_vetoed')}` vs `{vix_summary.get('avg_vix_otherwise')}` (`{vix_summary.get('vix_gt_30_days')}` days with `VIX >= 30`)",
         "",
         "![VIX and Vol Regime](charts/vix_and_vol_regime.png)",
         "",
-        "## 7. Dev-Only Parameter Plateau & Statistical Resampling",
+        "## 7. Dev Parameter Sensitivity & Monte Carlo Resampling",
         "",
-        f"- **Block Bootstrap (2,000×, 20d blocks):** Strategy Sharpe 95% CI `{block_bootstrap.get('strategy_sharpe_ci95')}` vs B&H `{block_bootstrap.get('benchmark_sharpe_ci95')}`",
-        f"- **Prob. lower Max DD than B&H:** **{block_bootstrap.get('prob_lower_drawdown_than_bh_pct', 0)}%** (median DD `{block_bootstrap.get('strategy_mdd_median_pct', 0)}%` vs `{block_bootstrap.get('benchmark_mdd_median_pct', 0)}%`)",
-        f"- **Monte Carlo Trade Reshuffle (2,000×):** Reshuffled Max DD — median `{monte_carlo.get('max_dd_p50_pct', 0):.2f}%`, 5th pct (worst sequence) `{monte_carlo.get('max_dd_p5_worst_pct', 0):.2f}%`, 95th pct `{monte_carlo.get('max_dd_p95_best_pct', 0):.2f}%` (terminal equity is order-invariant under multiplicative compounding)",
+        f"- **Dev-only grid (`entry_threshold × stop_loss_pct`):** `{grid_tot}` cells spanning Sharpe **`{grid_min:.3f}` to `{grid_max:.3f}`**, with **`{grid_neg}` negative cells**. Performance is sensitive to both entry threshold and stop width rather than uniform across the grid.",
+        f"- **Monte Carlo trade-order reshuffle (2,000×):** Reshuffled Max DD median `{monte_carlo.get('max_dd_p50_pct', 0):.2f}%`, 5th pct (worst sequence) `{monte_carlo.get('max_dd_p5_worst_pct', 0):.2f}%`, 95th pct `{monte_carlo.get('max_dd_p95_best_pct', 0):.2f}%` (terminal equity is invariant to trade order under multiplicative compounding).",
         "",
         "![Dev Sensitivity and Exits](charts/dev_sensitivity_and_exits.png)",
         "",
+        "![Rolling Sharpe](charts/rolling_sharpe.png)",
+        "",
         "![Regime and Monte Carlo](charts/regime_and_montecarlo.png)",
         "",
-        "## 8. Risk-Layer Ablation & Market Stress Tests",
+        "## 8. One-Change-at-a-Time Risk-Layer Ablation (Fixed 60% Position Size)",
+        "",
+        "Position size is held fixed at `60%` across every row so changing stop width does not confound exposure.",
         "",
         _df_to_md(risk_layer_df),
         "",
-        "![Rolling Sharpe](charts/rolling_sharpe.png)",
+        "## 9. Stress Tests (Dev Window)",
         "",
         _df_to_md(stress_df),
         "",
-        "## 9. Transaction Cost Sensitivity (Full Span)",
+        "## 10. Transaction Cost Sensitivity (Full Span)",
         "",
         _df_to_md(cost_df),
         "",
-        "## 10. Untuned Cross-Instrument Generalization (Same Locked SPY Weights)",
+        "## 11. Untuned Cross-Instrument Check (Same Locked SPY Weights)",
         "",
         _df_to_md(cross_df),
         "",
-        "## 11. Idle Cash Yield Context (Reference Only — Core Uses 0%)",
+        "## 12. Optional Idle-Cash Reference (Not Used in Core 0% Baseline)",
         "",
-        f"- Avg idle cash: **{cash_yield_cmp.get('avg_idle_cash_pct', 0):.1f}%**",
-        f"- Core 0% idle cash return: **{cash_yield_cmp.get('core_0pct_return_pct', 0):+.2f}%**",
-        f"- With `{cash_yield_cmp.get('annual_yield_pct', 4.0):.1f}%` T-bill sweep on idle cash: **{cash_yield_cmp.get('with_tbill_sweep_return_pct', 0):+.2f}%** (Sharpe **{cash_yield_cmp.get('with_tbill_sweep_sharpe', 0):.3f}**)",
+        f"- Avg idle cash: `{cash_yield_cmp.get('avg_idle_cash_pct', 0):.1f}%` | Core 0% return: `{cash_yield_cmp.get('core_0pct_return_pct', 0):+.2f}%` | Hypothetical flat `{cash_yield_cmp.get('annual_yield_pct', 4.0):.1f}%` sweep: `{cash_yield_cmp.get('with_tbill_sweep_return_pct', 0):+.2f}%` (Sharpe `{cash_yield_cmp.get('with_tbill_sweep_sharpe', 0):.3f}`; actual T-bill rates varied widely from ~0% in 2020–2021 to ~5% in 2023–2024, so this flat rate is illustrative only).",
         "",
         "![Composite Score and Trades](charts/composite_score_and_trades.png)",
     ]

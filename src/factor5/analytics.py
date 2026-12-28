@@ -60,10 +60,21 @@ def run_ablation_suite(
     cfg: Dict[str, Any],
     asset_df: pd.DataFrame,
     factors_df: pd.DataFrame,
+    disable_breaker: bool = False,
 ) -> pd.DataFrame:
-    """Compare Full 5-Factor vs Equal-Weight vs Leave-One-Out vs Single-Factor Standalone."""
-    dev_s, dev_e = cfg["splits"]["dev_start"], cfg["splits"]["dev_end"]
-    ho_s, ho_e = cfg["splits"]["holdout_start"], cfg["splits"]["holdout_end"]
+    """Compare Full 5-Factor vs Equal-Weight vs Leave-One-Out vs Standalone.
+
+    When disable_breaker=True, disables the 12% permanent circuit breaker so factor value
+    can be judged without halted-forever confounding.
+    """
+    import copy
+
+    local_cfg = copy.deepcopy(cfg)
+    if disable_breaker:
+        local_cfg["targets_and_limits"]["max_overall_drawdown_pct"] = 999.0
+
+    dev_s, dev_e = local_cfg["splits"]["dev_start"], local_cfg["splits"]["dev_end"]
+    ho_s, ho_e = local_cfg["splits"]["holdout_start"], local_cfg["splits"]["holdout_end"]
 
     variants: List[tuple[str, str, List[str], Dict[str, float] | None]] = [
         ("ALL_5_LOCKED", "Full 5-Factor (Locked Weights)", list(FACTOR_NAMES), None),
@@ -76,7 +87,7 @@ def run_ablation_suite(
 
     rows = []
     for vid, label, active, w_ovr in variants:
-        eng = BacktestEngine(cfg, active_factors=active, weight_override=w_ovr)
+        eng = BacktestEngine(local_cfg, active_factors=active, weight_override=w_ovr)
         d = eng.run(asset_df, factors_df, dev_s, dev_e)
         h = eng.run(asset_df, factors_df, ho_s, ho_e)
         rows.append(
@@ -88,11 +99,13 @@ def run_ablation_suite(
                 "dev_max_dd_pct": round(d["metrics"]["Max Drawdown (%)"], 2),
                 "dev_win_rate_pct": round(d["metrics"]["Win Rate (%)"], 1),
                 "dev_trades": int(d["metrics"]["Total Trades"]),
+                "dev_halted": bool(d["metrics"]["Circuit Breaker Triggered"]),
                 "holdout_return_pct": round(h["metrics"]["Total Return (%)"], 2),
                 "holdout_sharpe": round(h["metrics"]["Sharpe Ratio"], 3),
                 "holdout_max_dd_pct": round(h["metrics"]["Max Drawdown (%)"], 2),
                 "holdout_win_rate_pct": round(h["metrics"]["Win Rate (%)"], 1),
                 "holdout_trades": int(h["metrics"]["Total Trades"]),
+                "holdout_halted": bool(h["metrics"]["Circuit Breaker Triggered"]),
             }
         )
     df = pd.DataFrame(rows)
@@ -445,40 +458,49 @@ def run_risk_layer_ablation(
     cfg: Dict[str, Any],
     asset_df: pd.DataFrame,
     factors_df: pd.DataFrame,
+    fixed_size_pct: float = 60.0,
 ) -> pd.DataFrame:
-    """Quantify exactly how much the risk controls (stop, trail, vol veto, loss limits) help."""
+    """One-change-at-a-time risk-layer ablation holding position size FIXED (default 60%).
+
+    Prevents stop width changes from altering position size and confounding results.
+    """
     import copy
 
     s_d, e_d = cfg["splits"]["dev_start"], cfg["splits"]["holdout_end"]
 
-    def _cfg_variant(stop=None, trail=None, vol_veto=None, limits_off=False, full_size=False) -> Dict[str, Any]:
+    def _variant(
+        stop: float | None = None,
+        trail_act: float | None = None,
+        vol_veto: float | None = None,
+        pauses_off: bool = False,
+        breaker_off: bool = False,
+    ) -> Dict[str, Any]:
         c = copy.deepcopy(cfg)
         if stop is not None:
             c["strategy"]["stop_loss_pct"] = stop
-        if trail is not None:
-            c["strategy"]["trailing_activation_pct"] = trail
+        if trail_act is not None:
+            c["strategy"]["trailing_activation_pct"] = trail_act
         if vol_veto is not None:
             c["strategy"]["vol_veto_threshold"] = vol_veto
-        if limits_off:
+        if pauses_off:
             c["targets_and_limits"]["daily_loss_limit_pct"] = 999.0
             c["targets_and_limits"]["monthly_loss_limit_pct"] = 999.0
+        if breaker_off:
             c["targets_and_limits"]["max_overall_drawdown_pct"] = 999.0
-        if full_size:
-            c["strategy"]["risk_per_trade_pct"] = 95.0
-            c["strategy"]["min_position_pct"] = 95.0
-            c["strategy"]["max_position_pct"] = 95.0
         return c
 
     cases = [
-        ("Full Risk Layer (Locked)", cfg),
-        ("No Volatility Veto", _cfg_variant(vol_veto=-2.0)),
-        ("No Hard Stop (25% wide)", _cfg_variant(stop=25.0, trail=999.0)),
-        ("No Loss Pauses / Breaker", _cfg_variant(limits_off=True)),
-        ("Unrisked Signals (95% Fixed, No Stops)", _cfg_variant(stop=99.0, trail=999.0, vol_veto=-2.0, limits_off=True, full_size=True)),
+        ("Fixed 60% · All controls on", cfg),
+        ("Remove volatility veto only", _variant(vol_veto=-2.0)),
+        ("Remove hard stop only", _variant(stop=99.0)),
+        ("Remove trailing stop only", _variant(trail_act=999.0)),
+        ("Remove daily/monthly pauses only", _variant(pauses_off=True)),
+        ("Remove circuit breaker only", _variant(breaker_off=True)),
+        ("All controls off (signals only, 60%)", _variant(stop=99.0, trail_act=999.0, vol_veto=-2.0, pauses_off=True, breaker_off=True)),
     ]
     rows = []
     for label, local_cfg in cases:
-        res = BacktestEngine(local_cfg).run(asset_df, factors_df, s_d, e_d)
+        res = BacktestEngine(local_cfg, fixed_position_pct=fixed_size_pct).run(asset_df, factors_df, s_d, e_d)
         m = res["metrics"]
         rows.append(
             {
@@ -489,6 +511,7 @@ def run_risk_layer_ablation(
                 "ann_vol_pct": round(m["Annualized Volatility (%)"], 2),
                 "win_rate_pct": round(m["Win Rate (%)"], 1),
                 "trades": int(m["Total Trades"]),
+                "halted": bool(m["Circuit Breaker Triggered"]),
             }
         )
     return pd.DataFrame(rows)

@@ -1,4 +1,4 @@
 exit_type,count,share_pct,avg_pnl_pct,total_pnl_usd,avg_hold_days,same_day_exits
-STOP_LOSS,16,47.1,-2.68,-25181.24,8.7,2
-TRAILING_STOP,10,29.4,4.83,27659.17,84.1,0
-SIGNAL,8,23.5,2.68,12296.41,46.4,0
+STOP_LOSS,14,45.2,-2.72,-23334.57,10.9,0
+TRAILING_STOP,10,32.3,5.11,29989.29,84.1,0
+SIGNAL,7,22.6,2.86,11902.0,52.4,0

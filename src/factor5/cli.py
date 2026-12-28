@@ -65,20 +65,24 @@ def cmd_run(args: argparse.Namespace) -> int:
     seed = int(diag_cfg.get("random_seed", 42))
 
     annual_df, monthly_df = compute_period_returns(full_res["equity_curve"], init_cap)
-    ablation_df = run_ablation_suite(cfg, asset_df, factors_df)
+    ablation_df = run_ablation_suite(cfg, asset_df, factors_df, disable_breaker=False)
+    ablation_nb_df = run_ablation_suite(cfg, asset_df, factors_df, disable_breaker=True)
     cost_df = run_cost_sensitivity(cfg, asset_df, factors_df)
     stress_df = run_stress_suite(cfg, asset_df, aux_df, factors_df)
     regime_df = compute_regime_breakdown(full_res["equity_curve"], factors_df)
     corr_df, ic_df = compute_factor_diagnostics(asset_df, factors_df, dev_s, dev_e)
     cross_df = run_cross_instrument_check(cfg, root_dir=root)
-    block_bs = run_block_bootstrap(full_res["equity_curve"], iterations=int(diag_cfg.get("bootstrap_iterations", 2000)), seed=seed)
+    iters = int(diag_cfg.get("bootstrap_iterations", 2000))
+    block_bs = run_block_bootstrap(full_res["equity_curve"], iterations=iters, seed=seed)
+    block_bs_dev = run_block_bootstrap(dev_res["equity_curve"], iterations=iters, seed=seed)
+    block_bs_ho = run_block_bootstrap(ho_res["equity_curve"], iterations=iters, seed=seed)
     mc = run_monte_carlo_trades(full_res["trades"], init_cap, iterations=int(diag_cfg.get("monte_carlo_iterations", 2000)), seed=seed)
     cash_cmp = compute_cash_yield_comparison(full_res["equity_curve"], init_cap, annual_yield_pct=float(diag_cfg.get("cash_yield_annual_pct", 4.0)))
     rel_risk = compute_relative_risk_metrics(full_res["equity_curve"], full_res["trades"])
     exit_df = compute_exit_forensics(full_res["trades"])
     dev_grid_df = run_dev_parameter_grid(cfg, asset_df, factors_df)
     vix_df, vix_summary = compute_vix_validation(cfg, factors_df, full_res["decisions"], root_dir=root)
-    risk_layer_df = run_risk_layer_ablation(cfg, asset_df, factors_df)
+    risk_layer_df = run_risk_layer_ablation(cfg, asset_df, factors_df, fixed_size_pct=60.0)
 
     # Latest-bar live signal snapshot
     last_dt = asset_df.index[-1]
@@ -138,18 +142,22 @@ def cmd_run(args: argparse.Namespace) -> int:
         latest_signal=latest_signal,
         reconciliation=reconciliation,
         risk_layer_df=risk_layer_df,
+        ablation_nb_df=ablation_nb_df,
+        block_bootstrap_dev=block_bs_dev,
+        block_bootstrap_holdout=block_bs_ho,
     )
 
     sym = cfg["product"]["symbol"]
-    print(f"\n=== FACTOR5 TRADING DECISION SYSTEM ({sym}) ===")
+    print(f"\n=== FACTOR5 TRADING DECISION SYSTEM ({sym}, total return) ===")
     for label, res in [("DEV (2020-2024)", dev_res), ("UNSEEN HOLDOUT (2025-2026)", ho_res), ("FULL (2020-2026)", full_res)]:
-        m, b = res["metrics"], res["benchmark_metrics"]
+        m, b, em = res["metrics"], res["benchmark_metrics"], res["exposure_matched_metrics"]
         print(
-            f"  {label:<28} | Ret: {m['Total Return (%)']:+6.2f}% (B&H {b['Total Return (%)']:+6.2f}%) "
-            f"| Sharpe: {m['Sharpe Ratio']:5.3f} (B&H {b['Sharpe Ratio']:5.3f}) "
-            f"| MaxDD: {m['Max Drawdown (%)']:6.2f}% (B&H {b['Max Drawdown (%)']:6.2f}%) "
-            f"| Win: {m['Win Rate (%)']:4.1f}% | Trades: {int(m['Total Trades'])}"
+            f"  {label:<28} | Ret: {m['Total Return (%)']:+6.2f}% (EM {em['Total Return (%)']:+6.2f}%, B&H {b['Total Return (%)']:+6.2f}%) "
+            f"| Sharpe: {m['Sharpe Ratio']:5.3f} (EM {em['Sharpe Ratio']:5.3f}, B&H {b['Sharpe Ratio']:5.3f}) "
+            f"| MaxDD: {m['Max Drawdown (%)']:6.2f}% | Win: {m['Win Rate (%)']:4.1f}% | Trades: {int(m['Total Trades'])}"
         )
+    print(f"  Worst trade: {full_res['metrics']['Worst Trade (%)']:+.2f}% | Worst equity loss: {full_res['metrics']['Worst Equity Loss (%)']:+.2f}% (trigger -2.5%, target risk -1.5%)")
+    print(f"  Holdout Sharpe 95% CI: {block_bs_ho.get('strategy_sharpe_ci95')} | Full Sharpe 95% CI: {block_bs.get('strategy_sharpe_ci95')}")
     print(f"  Beta: {rel_risk['beta']:.3f} | Vol: {full_res['metrics']['Annualized Volatility (%)']:.2f}% vs {full_res['benchmark_metrics']['Annualized Volatility (%)']:.2f}% B&H | Capture Up/Dn: {rel_risk['monthly_upside_capture_pct']:.1f}% / {rel_risk['monthly_downside_capture_pct']:.1f}%")
     print(f"  Reconciliation: diff=${reconciliation['rounding_diff']:+.4f} (PASS={reconciliation['passed']})")
     print(f"\n  [OK] Interactive Dashboard : {out_dir / 'dashboard.html'}")

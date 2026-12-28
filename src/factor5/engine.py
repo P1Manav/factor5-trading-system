@@ -93,12 +93,14 @@ class BacktestEngine:
         cfg: Dict[str, Any],
         active_factors: Optional[Iterable[str]] = None,
         weight_override: Optional[Dict[str, float]] = None,
+        fixed_position_pct: Optional[float] = None,
     ):
         self.cfg = cfg
         self.symbol = cfg["product"]["symbol"]
         self.strat = cfg["strategy"]
         self.costs = cfg["costs"]
         self.limits = cfg["targets_and_limits"]
+        self.fixed_position_pct = fixed_position_pct
         weights = weight_override if weight_override is not None else cfg["factors"]["weights"]
 
         self.decision_engine = DecisionEngine(
@@ -110,6 +112,8 @@ class BacktestEngine:
         )
 
     def _target_exposure_pct(self, score: float) -> float:
+        if self.fixed_position_pct is not None:
+            return float(self.fixed_position_pct)
         stop_pct = max(float(self.strat["stop_loss_pct"]), 0.1)
         risk_pct = float(self.strat["risk_per_trade_pct"])
         base_pct = (risk_pct / stop_pct) * 100.0
@@ -477,13 +481,27 @@ class BacktestEngine:
             metrics["Best Trade (%)"] = round(float(trades_df["pnl_pct"].max()), 3)
             metrics["Worst Trade (%)"] = round(float(trades_df["pnl_pct"].min()), 3)
             metrics["Avg Holding Days"] = round(float(trades_df["holding_days"].mean()), 1)
+            # Compute actual loss as % of pre-entry equity (shows impact of gaps, costs, conviction scaling)
+            eq_losses = []
+            for _, tr in trades_df.iterrows():
+                prior = eq_df.loc[eq_df.index < pd.Timestamp(tr["entry_date"]), "equity"]
+                pre_eq = float(prior.iloc[-1]) if len(prior) else init_cap
+                eq_losses.append((float(tr["pnl_dollars"]) / pre_eq) * 100.0 if pre_eq > 0 else 0.0)
+            trades_df["equity_pnl_pct"] = [round(x, 4) for x in eq_losses]
+            metrics["Worst Equity Loss (%)"] = round(float(min(eq_losses)), 3)
+            metrics["Trades Worse Than Stop Trigger"] = int((trades_df["pnl_pct"] < -float(self.strat["stop_loss_pct"])).sum())
+            metrics["Trades Worse Than Target Risk"] = int((trades_df["equity_pnl_pct"] < -float(self.strat["risk_per_trade_pct"])).sum())
         else:
             for k in (
                 "Win Rate (%)", "Profit Factor", "Avg Win (%)", "Avg Loss (%)",
-                "Payoff Ratio", "Expectancy (%)", "Best Trade (%)", "Worst Trade (%)", "Avg Holding Days",
+                "Payoff Ratio", "Expectancy (%)", "Best Trade (%)", "Worst Trade (%)",
+                "Avg Holding Days", "Worst Equity Loss (%)",
             ):
                 metrics[k] = 0.0
+            metrics["Trades Worse Than Stop Trigger"] = 0
+            metrics["Trades Worse Than Target Risk"] = 0
 
+        metrics["Avg Exposure (%)"] = round(float(eq_df["exposure_pct"].mean()), 2)
         metrics["Time in Market (%)"] = round(float((eq_df["shares"] > 0).mean() * 100.0), 2)
         metrics["Total Commissions ($)"] = round(total_commissions, 2)
         metrics["Vetoed Signals"] = int(veto_count)
@@ -495,6 +513,14 @@ class BacktestEngine:
         eq_df["bh_equity"] = bh_shares * eq_df["close"]
         bh_metrics = compute_portfolio_metrics(eq_df["bh_equity"], init_cap, 1)
 
+        # Exposure-matched benchmark: constant SPY weight = strategy's average exposure in this segment, rest 0% cash
+        avg_w = float(eq_df["exposure_pct"].mean()) / 100.0
+        bh_ret = eq_df["bh_equity"].pct_change().fillna(0.0).values
+        em_eq = init_cap * np.cumprod(1.0 + avg_w * bh_ret)
+        eq_df["em_equity"] = em_eq
+        em_metrics = compute_portfolio_metrics(eq_df["em_equity"], init_cap, 0)
+        em_metrics["Avg Exposure (%)"] = round(avg_w * 100.0, 2)
+
         return {
             "window": f"{start_date} -> {end_date}",
             "weights": dict(self.decision_engine.weights),
@@ -502,6 +528,7 @@ class BacktestEngine:
             "slippage_bps": slip_rate * 10_000.0,
             "metrics": metrics,
             "benchmark_metrics": bh_metrics,
+            "exposure_matched_metrics": em_metrics,
             "targets": self._target_summary(eq_df, init_cap, limit_events),
             "equity_curve": eq_df,
             "trades": trades_df,

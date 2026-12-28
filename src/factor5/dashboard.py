@@ -137,13 +137,15 @@ def build_dashboard_html(
     exit_df: pd.DataFrame | None = None,
     dev_grid_df: pd.DataFrame | None = None,
     risk_layer_df: pd.DataFrame | None = None,
+    ablation_locked_df: pd.DataFrame | None = None,
 ) -> Path:
     sym = cfg["product"]["symbol"]
-    dm, db = summary["dev_metrics"], summary["dev_benchmark"]
-    hm, hb = summary["holdout_metrics"], summary["holdout_benchmark"]
-    fm, fb = summary["full_metrics"], summary["full_benchmark"]
-    tf = summary["targets_full"]
+    dm, db, dem = summary["dev_metrics"], summary["dev_benchmark"], summary["dev_exposure_matched"]
+    hm, hb, hem = summary["holdout_metrics"], summary["holdout_benchmark"], summary["holdout_exposure_matched"]
+    fm, fb, fem = summary["full_metrics"], summary["full_benchmark"], summary["full_exposure_matched"]
+    td_s, th_s, tf = summary["targets_dev"], summary["targets_holdout"], summary["targets_full"]
     bs = summary.get("block_bootstrap", {})
+    bs_ho = summary.get("block_bootstrap_holdout", {})
     mc = summary.get("monte_carlo", {})
     cy = summary.get("cash_yield_comparison", {})
     rr = summary.get("relative_risk", {})
@@ -152,6 +154,7 @@ def build_dashboard_html(
     rec = summary.get("reconciliation", {})
     exit_df = exit_df if exit_df is not None else pd.DataFrame()
     risk_layer_df = risk_layer_df if risk_layer_df is not None else pd.DataFrame()
+    ablation_locked_df = ablation_locked_df if ablation_locked_df is not None else pd.DataFrame()
 
     # Build dual-theme embedded chart JSON map
     chart_keys = list(set(chart_suites.get("dark", {}).keys()) | set(chart_suites.get("light", {}).keys()))
@@ -251,6 +254,41 @@ def build_dashboard_html(
         ],
         highlight_first=True,
     )
+    ablation_locked_tbl = _clean_table(
+        ablation_locked_df,
+        [
+            ("label", "Variant", "text"),
+            ("dev_return_pct", "Dev ret.", "spct"),
+            ("dev_sharpe", "Dev Sharpe", "f3"),
+            ("dev_halted", "Dev halt", "bool_yn"),
+            ("holdout_return_pct", "Holdout ret.", "spct"),
+            ("holdout_sharpe", "Holdout Sharpe", "f3"),
+            ("holdout_halted", "HO halt", "bool_yn"),
+        ],
+        highlight_first=True,
+    )
+    comp_tbl = _clean_table(
+        pd.DataFrame(
+            [
+                {"seg": "Dev (2020–2024)", "f5": dm["Total Return (%)"], "em": dem["Total Return (%)"], "bh": db["Total Return (%)"], "sh": dm["Sharpe Ratio"], "em_sh": dem["Sharpe Ratio"], "bh_sh": db["Sharpe Ratio"], "dd": dm["Max Drawdown (%)"], "em_dd": dem["Max Drawdown (%)"], "bh_dd": db["Max Drawdown (%)"], "exp": dm["Avg Exposure (%)"]},
+                {"seg": "Holdout (2025–2026, seen)", "f5": hm["Total Return (%)"], "em": hem["Total Return (%)"], "bh": hb["Total Return (%)"], "sh": hm["Sharpe Ratio"], "em_sh": hem["Sharpe Ratio"], "bh_sh": hb["Sharpe Ratio"], "dd": hm["Max Drawdown (%)"], "em_dd": hem["Max Drawdown (%)"], "bh_dd": hb["Max Drawdown (%)"], "exp": hm["Avg Exposure (%)"]},
+                {"seg": "Full (2020–2026)", "f5": fm["Total Return (%)"], "em": fem["Total Return (%)"], "bh": fb["Total Return (%)"], "sh": fm["Sharpe Ratio"], "em_sh": fem["Sharpe Ratio"], "bh_sh": fb["Sharpe Ratio"], "dd": fm["Max Drawdown (%)"], "em_dd": fem["Max Drawdown (%)"], "bh_dd": fb["Max Drawdown (%)"], "exp": fm["Avg Exposure (%)"]},
+            ]
+        ),
+        [
+            ("seg", "Segment", "text"),
+            ("f5", "Factor5", "spct"),
+            ("em", "Exp-matched", "spct"),
+            ("bh", f"{sym} B&H", "spct"),
+            ("sh", "Sharpe", "f3"),
+            ("em_sh", "EM Sharpe", "f3"),
+            ("bh_sh", "B&H Sharpe", "f3"),
+            ("dd", "Max DD", "spct"),
+            ("em_dd", "EM DD", "spct"),
+            ("bh_dd", "B&H DD", "spct"),
+            ("exp", "Avg exp.", "pct"),
+        ],
+    )
     ic_tbl = _clean_table(
         ic_df,
         [
@@ -283,6 +321,7 @@ def build_dashboard_html(
             ("ann_vol_pct", "Ann. vol", "pct"),
             ("win_rate_pct", "Win rate", "pct"),
             ("trades", "Trades", "int"),
+            ("halted", "Breaker", "bool_yn"),
         ],
         highlight_first=True,
     )
@@ -805,33 +844,41 @@ def build_dashboard_html(
     <section id="tab-overview" class="tab active">
       <div class="kpi-row">
         <div class="kpi">
-          <div class="kpi-label">Unseen holdout return</div>
+          <div class="kpi-label">Holdout return (seen)</div>
           <div class="kpi-val accent">{hm['Total Return (%)']:+.2f}%</div>
-          <div class="kpi-delta">vs {hb['Total Return (%)']:+.2f}% {_esc(sym)} buy and hold</div>
+          <div class="kpi-delta">EM {hem['Total Return (%)']:+.2f}% &middot; B&amp;H {hb['Total Return (%)']:+.2f}%</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">Holdout max drawdown</div>
           <div class="kpi-val">{hm['Max Drawdown (%)']:.2f}%</div>
-          <div class="kpi-delta">{dd_ratio:.1f}x smaller vs {hb['Max Drawdown (%)']:.2f}% B&amp;H</div>
+          <div class="kpi-delta">EM {hem['Max Drawdown (%)']:.2f}% &middot; B&amp;H {hb['Max Drawdown (%)']:.2f}%</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">Holdout win rate</div>
-          <div class="kpi-val">{hm['Win Rate (%)']:.1f}%</div>
-          <div class="kpi-delta">{int(hm['Total Trades'])} trades &middot; Sharpe {hm['Sharpe Ratio']:.3f}</div>
+          <div class="kpi-label">Holdout Sharpe (n={int(hm['Total Trades'])})</div>
+          <div class="kpi-val">{hm['Sharpe Ratio']:.3f}</div>
+          <div class="kpi-delta">EM {hem['Sharpe Ratio']:.3f} &middot; 95% CI {bs_ho.get('strategy_sharpe_ci95')}</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">Market beta (full)</div>
           <div class="kpi-val">{rr.get('beta', 0):.3f}</div>
-          <div class="kpi-delta">{fm['Annualized Volatility (%)']:.2f}% vol vs {fb['Annualized Volatility (%)']:.2f}% B&amp;H</div>
+          <div class="kpi-delta">Mostly low exposure ({fm['Avg Exposure (%)']:.1f}% avg)</div>
         </div>
       </div>
 
       <div class="card">
         <div class="card-head">
           <h2 class="card-title">Equity curve and drawdown</h2>
-          <span class="card-meta mono">Full span {fm['Total Return (%)']:+.2f}% &middot; {int(fm['Total Trades'])} trades &middot; Breaker {'clear' if not fm['Circuit Breaker Triggered'] else 'hit'}</span>
+          <span class="card-meta mono">Full span {fm['Total Return (%)']:+.2f}% vs EM {fem['Total Return (%)']:+.2f}% &middot; Breaker {'clear' if not fm['Circuit Breaker Triggered'] else 'hit'}</span>
         </div>
         {_chart_img('equity_and_drawdown', 'Portfolio value and drawdown')}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Segment comparison (total return, with dividends)</h2>
+          <span class="card-meta">EM = constant average-exposure SPY blend in 0% cash</span>
+        </div>
+        {comp_tbl}
       </div>
 
       <div class="split-main">
@@ -935,11 +982,19 @@ def build_dashboard_html(
 
       <div class="card">
         <div class="card-head">
-          <h2 class="card-title">Ablation study</h2>
-          <span class="card-meta">Negative delta means the locked factor helped</span>
+          <h2 class="card-title">Ablation study (breaker off)</h2>
+          <span class="card-meta">Negative delta means the locked factor helped without halt confounding</span>
         </div>
         {_chart_img('factor_ablation', 'Leave-one-out Sharpe ablation')}
         <div style="margin-top: 16px;">{ablation_tbl}</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Ablation study (locked rules, halts marked)</h2>
+          <span class="card-meta">Shows which runs hit the 12% circuit breaker and stopped trading</span>
+        </div>
+        {ablation_locked_tbl}
       </div>
 
       <div class="split-even">
@@ -965,24 +1020,29 @@ def build_dashboard_html(
     <section id="tab-risk" class="tab">
       <div class="split-even">
         <div class="card">
-          <h2 class="card-title" style="margin-bottom: 12px;">Targets vs actuals (full span)</h2>
+          <h2 class="card-title" style="margin-bottom: 12px;">Targets vs actuals (by segment)</h2>
           <table>
-            <thead><tr><th>Period</th><th class="num">Target</th><th class="num">Avg actual</th><th class="num">Hits</th><th class="num">Hit rate</th></tr></thead>
+            <thead><tr><th>Segment / Period</th><th class="num">Target</th><th class="num">Avg actual</th><th class="num">Hits</th><th class="num">Hit rate</th></tr></thead>
             <tbody>
-              <tr><td>Daily</td><td class="num">+{tf['daily']['target_pct']:.2f}%</td><td class="num">{tf['daily']['avg_return_pct']:+.3f}%</td><td class="num">{tf['daily']['hit_count']}/{tf['daily']['periods']}</td><td class="num">{tf['daily']['hit_rate_pct']:.1f}%</td></tr>
-              <tr><td>Weekly</td><td class="num">+{tf['weekly']['target_pct']:.2f}%</td><td class="num">{tf['weekly']['avg_return_pct']:+.3f}%</td><td class="num">{tf['weekly']['hit_count']}/{tf['weekly']['periods']}</td><td class="num">{tf['weekly']['hit_rate_pct']:.1f}%</td></tr>
-              <tr><td>Monthly</td><td class="num">+{tf['monthly']['target_pct']:.2f}%</td><td class="num">{tf['monthly']['avg_return_pct']:+.3f}%</td><td class="num">{tf['monthly']['hit_count']}/{tf['monthly']['periods']}</td><td class="num">{tf['monthly']['hit_rate_pct']:.1f}%</td></tr>
+              <tr><td>Dev &middot; Daily</td><td class="num">+{td_s['daily']['target_pct']:.2f}%</td><td class="num">{td_s['daily']['avg_return_pct']:+.3f}%</td><td class="num">{td_s['daily']['hit_count']}/{td_s['daily']['periods']}</td><td class="num">{td_s['daily']['hit_rate_pct']:.1f}%</td></tr>
+              <tr><td>Dev &middot; Monthly</td><td class="num">+{td_s['monthly']['target_pct']:.2f}%</td><td class="num">{td_s['monthly']['avg_return_pct']:+.3f}%</td><td class="num">{td_s['monthly']['hit_count']}/{td_s['monthly']['periods']}</td><td class="num">{td_s['monthly']['hit_rate_pct']:.1f}%</td></tr>
+              <tr><td>Holdout &middot; Daily</td><td class="num">+{th_s['daily']['target_pct']:.2f}%</td><td class="num">{th_s['daily']['avg_return_pct']:+.3f}%</td><td class="num">{th_s['daily']['hit_count']}/{th_s['daily']['periods']}</td><td class="num">{th_s['daily']['hit_rate_pct']:.1f}%</td></tr>
+              <tr><td>Holdout &middot; Monthly</td><td class="num">+{th_s['monthly']['target_pct']:.2f}%</td><td class="num">{th_s['monthly']['avg_return_pct']:+.3f}%</td><td class="num">{th_s['monthly']['hit_count']}/{th_s['monthly']['periods']}</td><td class="num">{th_s['monthly']['hit_rate_pct']:.1f}%</td></tr>
+              <tr><td>Full &middot; Daily</td><td class="num">+{tf['daily']['target_pct']:.2f}%</td><td class="num">{tf['daily']['avg_return_pct']:+.3f}%</td><td class="num">{tf['daily']['hit_count']}/{tf['daily']['periods']}</td><td class="num">{tf['daily']['hit_rate_pct']:.1f}%</td></tr>
+              <tr><td>Full &middot; Weekly</td><td class="num">+{tf['weekly']['target_pct']:.2f}%</td><td class="num">{tf['weekly']['avg_return_pct']:+.3f}%</td><td class="num">{tf['weekly']['hit_count']}/{tf['weekly']['periods']}</td><td class="num">{tf['weekly']['hit_rate_pct']:.1f}%</td></tr>
+              <tr><td>Full &middot; Monthly</td><td class="num">+{tf['monthly']['target_pct']:.2f}%</td><td class="num">{tf['monthly']['avg_return_pct']:+.3f}%</td><td class="num">{tf['monthly']['hit_count']}/{tf['monthly']['periods']}</td><td class="num">{tf['monthly']['hit_rate_pct']:.1f}%</td></tr>
             </tbody>
           </table>
-          <p class="card-note" style="margin: 12px 0 0;">Daily loss pauses: {tf['limit_event_counts'].get('DAILY_LOSS_LIMIT',0)} &middot; Monthly pauses: {tf['limit_event_counts'].get('MONTHLY_LOSS_LIMIT',0)} &middot; Circuit breaker: {tf['limit_event_counts'].get('MAX_DRAWDOWN_CIRCUIT_BREAKER',0)} &middot; Vol vetoes: {fm.get('Vetoed Signals',0)}</p>
+          <p class="card-note" style="margin: 12px 0 0;">Triggers vs realized: worst trade {fm.get('Worst Trade (%)',0):.2f}% (trigger -2.5%), worst equity loss {fm.get('Worst Equity Loss (%)',0):.2f}% (target -1.5%). Daily pauses: {tf['limit_event_counts'].get('DAILY_LOSS_LIMIT',0)} &middot; Monthly pauses: {tf['limit_event_counts'].get('MONTHLY_LOSS_LIMIT',0)} &middot; Vol vetoes: {fm.get('Vetoed Signals',0)}</p>
         </div>
         <div class="card">
           <h2 class="card-title" style="margin-bottom: 8px;">Risk and resampling summary</h2>
           <ul class="kv-list">
             <li><span class="kv-k">Beta / Ulcer index / Max DD duration</span><span class="kv-v">{rr.get('beta',0)} / {rr.get('ulcer_index',0)} / {rr.get('max_dd_duration_days',0)}d</span></li>
-            <li><span class="kv-k">Monthly capture (up / down)</span><span class="kv-v">{rr.get('monthly_upside_capture_pct',0)}% / {rr.get('monthly_downside_capture_pct',0)}%</span></li>
+            <li><span class="kv-k">Monthly capture (up / down vs B&amp;H)</span><span class="kv-v">{rr.get('monthly_upside_capture_pct',0)}% / {rr.get('monthly_downside_capture_pct',0)}%</span></li>
             <li><span class="kv-k">Longest streak (win / loss)</span><span class="kv-v">{rr.get('max_win_streak',0)} / {rr.get('max_loss_streak',0)} trades</span></li>
-            <li><span class="kv-k">Bootstrap lower-DD probability vs B&amp;H</span><span class="kv-v">{bs.get('prob_lower_drawdown_than_bh_pct',0)}%</span></li>
+            <li><span class="kv-k">Holdout Sharpe 95% CI (n={int(hm['Total Trades'])} trades)</span><span class="kv-v">{bs_ho.get('strategy_sharpe_ci95')}</span></li>
+            <li><span class="kv-k">Full Sharpe 95% CI (vs B&amp;H)</span><span class="kv-v">{bs.get('strategy_sharpe_ci95')}</span></li>
             <li><span class="kv-k">Monte Carlo max DD (p50 / p5 worst)</span><span class="kv-v">{mc.get('max_dd_p50_pct',0):.2f}% / {mc.get('max_dd_p5_worst_pct',0):.2f}%</span></li>
           </ul>
         </div>
@@ -990,8 +1050,8 @@ def build_dashboard_html(
 
       <div class="card">
         <div class="card-head">
-          <h2 class="card-title">Risk-layer ablation (full span)</h2>
-          <span class="card-meta">Measures protection added by stops, vetoes, and limits</span>
+          <h2 class="card-title">One-change-at-a-time risk-layer ablation (fixed 60% size)</h2>
+          <span class="card-meta">Size held constant so stop width does not confound exposure</span>
         </div>
         {risk_layer_tbl}
       </div>
