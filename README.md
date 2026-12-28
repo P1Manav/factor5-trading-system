@@ -1,79 +1,59 @@
 # Factor5 Trading Decision System (`SPY`)
 
-![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)
-![Tests: 13 passing](https://img.shields.io/badge/tests-13%20passing-brightgreen.svg)
-![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)
+A causal 5-factor trading decision system on `SPY` (US Equities, NYSE Arca) using dividend-adjusted daily OHLCV data (`2019–2026`), a cross-asset bond ratio (`HYG/IEF`), next-open fills (`16 bps` round-trip cost), risk controls, and offline reporting. Built for Dumroo Hackathon 2026, Problem 1 (Finance). Historical simulation only; no real money.
 
-A standalone, strictly causal, offline-reproducible **5-Factor Trading Decision System** for US Equities (`SPY`, NYSE Arca) featuring a **bonus cross-asset bond-market credit signal (`HYG / IEF`)**, risk-based fractional sizing, hard stop-losses, trailing profit-locks, daily/monthly loss pauses, an overall max-drawdown circuit breaker, ablation & correlation diagnostics, external `^VIX` cross-validation, Dev-only parameter plateau heatmap, exit-type forensics, Monte Carlo resampling, 5 stress scenarios, untuned cross-instrument robustness checks (`QQQ`, `IWM`), a **zero-CDN interactive HTML dashboard**, and a **1080p walkthrough video**.
+## Setup
 
-> Built for **Dumroo Hackathon 2026 · Problem 1 (Finance)**. Historical simulation only — no real money and not financial advice.
-
----
-
-## Quick Start (100% Offline with Bundled Data)
+Python 3.10+ (tested in fresh Python 3.12 and 3.11 virtual environments):
 
 ```bash
-# 1. Install (minimal dependencies: numpy, pandas, matplotlib, scipy, PyYAML)
-python -m pip install --no-build-isolation --no-deps -e .
-python -m pip install numpy pandas matplotlib scipy PyYAML pytest
-
-# 2. Run full backtest, diagnostics, 8 charts, report & interactive HTML dashboard
-python -m factor5 run
-
-# 3. Guided CLI demo
-python -m factor5 demo
-
-# 4. Explain ANY historical trading day with an ASCII 5-factor waterfall
-python -m factor5 explain --date 2020-02-24 --in-position
-
-# 5. Inspect the latest available bar signal + exact stop-loss / trail plan
-python -m factor5 signal
-
-# 6. Run all 13 unit, causality, accounting, stop-loss & CLI tests
-python -m pytest -v
+python -m venv .venv
+# Windows: .venv\Scripts\Activate.ps1   |   macOS/Linux: source .venv/bin/activate
+python -m pip install -e ".[dev]"
 ```
 
-### Live Parameter Overrides (No Code Edits Needed)
+## Run and Test
+
 ```bash
-python -m factor5 run --symbol QQQ --out reports_qqq
-python -m factor5 run --stop-loss 3.0 --entry-threshold 0.22 --cost-mult 2.0
-python -m factor5 run --weights trend_regime=0.35,pullback_rsi=0.20,volatility_regime=0.20,volume_conviction=0.0,credit_stress_spread=0.25
+python -m factor5 run                                      # backtest, ablations, charts, report, dashboard
+python -m factor5 demo                                     # guided terminal summary
+python -m factor5 explain --date 2020-02-24 --in-position  # factor waterfall for any date in range
+python -m factor5 signal                                   # latest bar signal and risk plan
+python -m pytest -v                                        # 17 unit, causality, and accounting tests
 ```
 
----
+Optional data refresh (defaults to all six bundled files: `SPY`, `HYG`, `IEF`, `^VIX`, `QQQ`, `IWM`):
 
-## Headline Results (Net of 16 bps Round-Trip Costs)
-
-| Segment | Return | `SPY` B&H | Sharpe (Strat / B&H) | Max DD (Strat / B&H) | Win Rate | Trades |
-|---|---:|---:|---:|---:|---:|---:|
-| **Dev (2020–2024)** | **+9.18%** | +81.00% | 0.343 / 0.667 | **-11.45%** / -34.10% | 48.15% | 27 |
-| **Unseen Holdout (2025–2026)** | **+5.08%** | +25.49% | 0.570 / 0.761 | **-3.69%** / -19.00% | **71.43%** | 7 |
-| **Full (2020–2026)** | **+14.77%** | +128.61% | 0.398 / 0.687 | **-11.45%** / -34.10% | 52.94% | 34 |
-
-- **Benchmark-relative risk:** Beta **`0.117`**, Ann. Vol **`5.34%`** vs `20.19%` B&H, Monthly Capture **`20.9%` up / `24.9%` down**, **`98.9%`** block-bootstrap probability of lower Max DD than `SPY` B&H, **`0.0%` exposure** across all 278 `Bear / Crisis` days.
-- **Exit-type asymmetry:** `STOP_LOSS` avg **`-2.68%`** (`8.7d`, `n=16`) vs `SIGNAL` **`+2.68%`** (`46.4d`, `n=8`) vs `TRAILING_STOP` **`+4.83%`** (`84.1d`, `n=10`).
-- **Risk-layer ablation discovery:** Same 5-factor signals at 95% fixed size with **no tight `-2.5%` stop** returned **`+84.96%`**, **Sharpe `0.948`** (vs `0.687` B&H), **Max DD `-14.07%`** (vs `-34.10%` B&H), **`83.3%` win rate** (12 trades) — proving the tight fixed stop caused whipsaw while the underlying signals + `volatility_regime` veto genuinely added alpha. Core report keeps locked `-2.5%` untouched.
-- **Bonus `HYG/IEF` credit factor:** Virtually orthogonal (`r = 0.00` vs Trend, `+0.04` vs Vol); dropping it crashed Unseen Holdout Sharpe **`0.570 → 0.112`**.
-- **External `^VIX` cross-check:** `r = +0.803` (20D realized vol vs `^VIX`), `r = -0.490` (`volatility_regime` vs `^VIX`).
-- **Untuned cross-instrument check:** **`QQQ`** `+41.76%` (`0.715` Sharpe, `-9.03%` DD vs `-35.62%` B&H); **`IWM`** `+7.18%` (`-12.12%` DD vs `-41.07%` B&H).
-
----
-
-## Key Outputs & Walkthrough Video
-
-```text
-├── config/strategy.yaml          # Locked pre-holdout config (splits, weights, sizing, costs, limits)
-├── data/                         # Bundled offline daily OHLCV CSVs (SPY, HYG, IEF, VIX, QQQ, IWM)
-├── demo/factor5_walkthrough.mp4  # Recorded 1080p H.264 walkthrough (intro, live dashboard, CLI, outro)
-├── docs/ONE_PAGER.md             # Design, bonus origin, honest findings, limits & AI log
-├── reports/
-│   ├── dashboard.html            # Zero-CDN interactive HTML dashboard (dark/light, sortable trades, CSV export)
-│   ├── BACKTEST_REPORT.md        # Full Markdown report (11 sections + exact penny reconciliation)
-│   ├── charts/                   # 8 publication-grade PNG charts
-│   └── *.csv, summary.json       # Trades, decisions, ablation, exits, VIX, Dev grid, stress, IC, costs
-├── scripts/
-│   ├── fetch_data.py             # Optional Yahoo Finance CSV refresh script
-│   └── record_walkthrough.py     # Playwright + ffmpeg 1080p walkthrough video generator
-├── src/factor5/                  # Standalone modular Python package
-└── tests/test_factor5.py         # 13 pytest checks (causality, stops, accounting, VIX, CLI)
+```bash
+python scripts/fetch_data.py
 ```
+
+## Headline Results (Total Return, Net of 16 bps Round-Trip Costs)
+
+Exposure-matched (`EM`) holds a constant `SPY` weight equal to Factor5's average exposure in each segment, with the rest in 0% cash (daily rebalanced). The `2025–2026` holdout has already been seen during prior checks and was not retuned after viewing.
+
+| Segment | Factor5 | EM | SPY B&H | Sharpe (F5 / EM / B&H) | Max DD (F5 / EM / B&H) | Win Rate | Trades | Avg Exp |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Dev (2020–2024) | +12.44% | +25.92% | +95.23% | 0.452 / 0.741 / 0.741 | -11.56% / -11.42% / -33.72% | 52.2% | 23 | 31.1% |
+| Holdout (2025–2026, seen) | +5.81% | +8.66% | +28.37% | 0.639 / 0.826 / 0.826 | -3.71% / -5.86% / -18.76% | 71.4% | 7 | 29.6% |
+| Full (2020–2026) | +18.56% | +36.70% | +152.24% | 0.488 / 0.759 / 0.759 | -11.56% / -11.28% / -33.72% | 54.8% | 31 | 30.6% |
+
+- **Benchmark comparison:** Factor5 loses to both `SPY` buy-and-hold and the exposure-matched benchmark in Dev, Holdout, and Full. Low beta (`0.118`) and lower drawdown vs 100% B&H mostly reflect low average exposure (`30.6%`).
+- **Uncertainty:** Holdout has only `7` trades; Sharpe 95% block-bootstrap CI is `[-0.433, 1.798]` (covers zero). Full CI is `[-0.268, 1.174]` (covers zero).
+- **Triggers vs realized losses:** Stop trigger is `-2.5%` and target risk is `1.5%` of equity, but gaps, costs, and conviction scaling exceed them (worst trade `-3.46%`; worst equity loss `-1.91%`).
+
+## Limits
+
+- `HYG/IEF` mixes corporate credit risk with Treasury interest-rate/duration risk.
+- Single-ETF daily bars (long-only, cash-secured, no shorting/options); non-gap stop fills are assumed at the stop price minus slippage.
+- Dev parameter grid spans Sharpe `-0.155` to `0.779` with `5/25` negative cells; results depend on entry threshold and stop width.
+- At `2x` costs (`32 bps` round-trip), the locked strategy hits the `-12%` circuit breaker (`-0.34%`).
+- Idle cash earns `0%` in core results.
+
+## Key Files
+
+- [docs/ONE_PAGER.md](docs/ONE_PAGER.md) and [docs/ONE_PAGER.pdf](docs/ONE_PAGER.pdf) — one-page design, limits, and AI log
+- [docs/LIVE_CALL_PREP.md](docs/LIVE_CALL_PREP.md) — decision flow, rule locations, and five likely live edits
+- [reports/BACKTEST_REPORT.md](reports/BACKTEST_REPORT.md) — full tables, ablations, targets by segment, monthly returns
+- [reports/dashboard.html](reports/dashboard.html) — offline interactive report (dark/light themes, keyboard shortcuts `1–5`, `T`, `/`)
+- [demo/factor5_walkthrough.mp4](demo/factor5_walkthrough.mp4) — captioned 1080p walkthrough video

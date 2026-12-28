@@ -238,19 +238,21 @@ def cmd_demo(args: argparse.Namespace) -> int:
     vs = summary.get("vix_summary", {})
 
     print("=" * 78)
-    print("  FACTOR5 TRADING DECISION SYSTEM — GUIDED DEMO")
+    print("  FACTOR5 TRADING DECISION SYSTEM — GUIDED DEMO (TOTAL RETURN)")
     print("=" * 78)
-    for label, mk, bk in [
-        ("DEV 2020-2024", summary["dev_metrics"], summary["dev_benchmark"]),
-        ("HOLDOUT (UNSEEN)", summary["holdout_metrics"], summary["holdout_benchmark"]),
-        ("FULL 2020-2026", summary["full_metrics"], summary["full_benchmark"]),
+    for label, mk, emk, bk in [
+        ("DEV 2020-2024", summary["dev_metrics"], summary["dev_exposure_matched"], summary["dev_benchmark"]),
+        ("HOLDOUT (SEEN)", summary["holdout_metrics"], summary["holdout_exposure_matched"], summary["holdout_benchmark"]),
+        ("FULL 2020-2026", summary["full_metrics"], summary["full_exposure_matched"], summary["full_benchmark"]),
     ]:
         print(
-            f"  [{label:<16}] Ret {mk['Total Return (%)']:+6.2f}% (B&H {bk['Total Return (%)']:+6.2f}%) "
-            f"| Sharpe {mk['Sharpe Ratio']:5.3f} | MaxDD {mk['Max Drawdown (%)']:6.2f}% "
-            f"| Win {mk['Win Rate (%)']:4.1f}% | Trades {int(mk['Total Trades'])}"
+            f"  [{label:<14}] F5 {mk['Total Return (%)']:+6.2f}% | EM {emk['Total Return (%)']:+6.2f}% | B&H {bk['Total Return (%)']:+6.2f}% "
+            f"| Sharpe {mk['Sharpe Ratio']:5.3f} (EM {emk['Sharpe Ratio']:5.3f}) | DD {mk['Max Drawdown (%)']:6.2f}% | Trades {int(mk['Total Trades'])}"
         )
-    print(f"\n  Market Beta: {rr.get('beta')} | Capture Up/Down: {rr.get('monthly_upside_capture_pct')}% / {rr.get('monthly_downside_capture_pct')}% | Ulcer Index: {rr.get('ulcer_index')}")
+    fm = summary["full_metrics"]
+    print(f"\n  Worst trade: {fm.get('Worst Trade (%)')}% (trigger -2.5%) | Worst equity loss: {fm.get('Worst Equity Loss (%)')}% (target risk -1.5%)")
+    print(f"  Holdout Sharpe 95% CI: {summary.get('block_bootstrap_holdout', {}).get('strategy_sharpe_ci95')} (n={int(summary['holdout_metrics']['Total Trades'])} trades)")
+    print(f"  Market Beta: {rr.get('beta')} | Avg Exposure: {fm.get('Avg Exposure (%)')}% | Ulcer Index: {rr.get('ulcer_index')}")
     if vs:
         print(f"  External ^VIX Cross-Check: r={vs.get('corr_vix_vs_vol_regime')} (avg VIX when vetoed: {vs.get('avg_vix_when_vetoed')} vs {vs.get('avg_vix_otherwise')})")
 
@@ -263,8 +265,15 @@ def cmd_demo(args: argparse.Namespace) -> int:
     print("\n--- EXIT-TYPE FORENSICS ---")
     print(exits.to_string(index=False))
 
-    print("\n--- ABLATION HIGHLIGHTS (SHARPE) ---")
-    print(ablation[ablation["variant"].str.startswith(("ALL_5", "EQUAL_", "DROP_"))][["variant", "dev_sharpe", "holdout_sharpe", "dev_sharpe_delta", "holdout_sharpe_delta"]].to_string(index=False))
+    ab_nb_path = out_dir / "ablation_breaker_off.csv"
+    ab_show = pd.read_csv(ab_nb_path) if ab_nb_path.exists() else ablation
+    print("\n--- BREAKER-OFF ABLATION HIGHLIGHTS (SHARPE) ---")
+    print(ab_show[ab_show["variant"].str.startswith(("ALL_5", "EQUAL_", "DROP_"))][["variant", "dev_sharpe", "holdout_sharpe", "dev_sharpe_delta", "holdout_sharpe_delta"]].to_string(index=False))
+
+    rl_path = out_dir / "risk_layer_ablation.csv"
+    if rl_path.exists():
+        print("\n--- ONE-AT-A-TIME RISK-LAYER ABLATION (FIXED 60% SIZE) ---")
+        print(pd.read_csv(rl_path).to_string(index=False))
 
     print("\n--- STRESS TESTS (DEV) ---")
     print(stress[["scenario", "total_return_pct", "sharpe", "max_dd_pct", "circuit_breaker"]].to_string(index=False))
