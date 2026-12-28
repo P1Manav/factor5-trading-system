@@ -67,12 +67,14 @@ def write_all_outputs(
     vix_summary: Dict[str, Any] | None = None,
     latest_signal: Dict[str, Any] | None = None,
     reconciliation: Dict[str, Any] | None = None,
+    risk_layer_df: pd.DataFrame | None = None,
 ) -> Dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     sym = cfg["product"]["symbol"]
     exit_df = exit_df if exit_df is not None else pd.DataFrame()
     dev_grid_df = dev_grid_df if dev_grid_df is not None else pd.DataFrame()
     vix_df = vix_df if vix_df is not None else pd.DataFrame()
+    risk_layer_df = risk_layer_df if risk_layer_df is not None else pd.DataFrame()
     relative_risk = relative_risk or {}
     vix_summary = vix_summary or {}
     latest_signal = latest_signal or {}
@@ -97,8 +99,10 @@ def write_all_outputs(
         dev_grid_df.to_csv(out_dir / "dev_parameter_grid.csv", index=False)
     if not vix_df.empty:
         vix_df.to_csv(out_dir / "vix_validation.csv")
+    if not risk_layer_df.empty:
+        risk_layer_df.to_csv(out_dir / "risk_layer_ablation.csv", index=False)
 
-    chart_paths = generate_all_charts(
+    chart_suites = generate_all_charts(
         out_dir=out_dir,
         cfg=cfg,
         full_res=full_res,
@@ -138,7 +142,7 @@ def write_all_outputs(
         out_path=out_dir / "dashboard.html",
         cfg=cfg,
         summary=summary,
-        chart_paths=chart_paths,
+        chart_suites=chart_suites,
         trades_df=full_res["trades"],
         ablation_df=ablation_df,
         annual_df=annual_df,
@@ -149,6 +153,7 @@ def write_all_outputs(
         cross_df=cross_df,
         exit_df=exit_df,
         dev_grid_df=dev_grid_df,
+        risk_layer_df=risk_layer_df,
     )
 
     comp_df = pd.DataFrame(
@@ -281,7 +286,11 @@ def write_all_outputs(
         "",
         "![Regime and Monte Carlo](charts/regime_and_montecarlo.png)",
         "",
-        "## 8. Market Stress Tests (Dev Window)",
+        "## 8. Risk-Layer Ablation & Market Stress Tests",
+        "",
+        _df_to_md(risk_layer_df),
+        "",
+        "![Rolling Sharpe](charts/rolling_sharpe.png)",
         "",
         _df_to_md(stress_df),
         "",

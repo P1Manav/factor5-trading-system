@@ -21,6 +21,7 @@ from .analytics import (
     run_cross_instrument_check,
     run_dev_parameter_grid,
     run_monte_carlo_trades,
+    run_risk_layer_ablation,
 )
 from .config import apply_overrides, load_config
 from .data import load_aligned_data
@@ -77,6 +78,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     exit_df = compute_exit_forensics(full_res["trades"])
     dev_grid_df = run_dev_parameter_grid(cfg, asset_df, factors_df)
     vix_df, vix_summary = compute_vix_validation(cfg, factors_df, full_res["decisions"], root_dir=root)
+    risk_layer_df = run_risk_layer_ablation(cfg, asset_df, factors_df)
 
     # Latest-bar live signal snapshot
     last_dt = asset_df.index[-1]
@@ -135,6 +137,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         vix_summary=vix_summary,
         latest_signal=latest_signal,
         reconciliation=reconciliation,
+        risk_layer_df=risk_layer_df,
     )
 
     sym = cfg["product"]["symbol"]

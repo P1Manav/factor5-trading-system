@@ -439,3 +439,56 @@ def compute_vix_validation(
         "vix_gt_30_days": int((joined["vix_close"] >= 30.0).sum()),
     }
     return joined, summary
+
+
+def run_risk_layer_ablation(
+    cfg: Dict[str, Any],
+    asset_df: pd.DataFrame,
+    factors_df: pd.DataFrame,
+) -> pd.DataFrame:
+    """Quantify exactly how much the risk controls (stop, trail, vol veto, loss limits) help."""
+    import copy
+
+    s_d, e_d = cfg["splits"]["dev_start"], cfg["splits"]["holdout_end"]
+
+    def _cfg_variant(stop=None, trail=None, vol_veto=None, limits_off=False, full_size=False) -> Dict[str, Any]:
+        c = copy.deepcopy(cfg)
+        if stop is not None:
+            c["strategy"]["stop_loss_pct"] = stop
+        if trail is not None:
+            c["strategy"]["trailing_activation_pct"] = trail
+        if vol_veto is not None:
+            c["strategy"]["vol_veto_threshold"] = vol_veto
+        if limits_off:
+            c["targets_and_limits"]["daily_loss_limit_pct"] = 999.0
+            c["targets_and_limits"]["monthly_loss_limit_pct"] = 999.0
+            c["targets_and_limits"]["max_overall_drawdown_pct"] = 999.0
+        if full_size:
+            c["strategy"]["risk_per_trade_pct"] = 95.0
+            c["strategy"]["min_position_pct"] = 95.0
+            c["strategy"]["max_position_pct"] = 95.0
+        return c
+
+    cases = [
+        ("Full Risk Layer (Locked)", cfg),
+        ("No Volatility Veto", _cfg_variant(vol_veto=-2.0)),
+        ("No Hard Stop (25% wide)", _cfg_variant(stop=25.0, trail=999.0)),
+        ("No Loss Pauses / Breaker", _cfg_variant(limits_off=True)),
+        ("Unrisked Signals (95% Fixed, No Stops)", _cfg_variant(stop=99.0, trail=999.0, vol_veto=-2.0, limits_off=True, full_size=True)),
+    ]
+    rows = []
+    for label, local_cfg in cases:
+        res = BacktestEngine(local_cfg).run(asset_df, factors_df, s_d, e_d)
+        m = res["metrics"]
+        rows.append(
+            {
+                "configuration": label,
+                "return_pct": round(m["Total Return (%)"], 2),
+                "sharpe": round(m["Sharpe Ratio"], 3),
+                "max_dd_pct": round(m["Max Drawdown (%)"], 2),
+                "ann_vol_pct": round(m["Annualized Volatility (%)"], 2),
+                "win_rate_pct": round(m["Win Rate (%)"], 1),
+                "trades": int(m["Total Trades"]),
+            }
+        )
+    return pd.DataFrame(rows)

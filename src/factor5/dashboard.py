@@ -1,18 +1,25 @@
-"""Self-contained, zero-CDN interactive HTML dashboard (reports/dashboard.html)."""
+"""Unslopped, zero-CDN interactive quant research desk (reports/dashboard.html).
+
+Design system:
+  - Neutral graphite ramp (dark #141415 / #19191b, light #fafafa / #ffffff)
+  - Single accent cobalt (#4f8df9 dark / #2563eb light) + quiet brass holdout tint (#c99a4e)
+  - Dual-theme embedded charts matched to the card surface (no white boxes on dark UI)
+  - Signature centered zero-line factor gauges + tabular-nums + keyboard keycaps (1-5, /, T)
+"""
 from __future__ import annotations
 
 import base64
 import html
 import json
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 import pandas as pd
 
 from .factors import FACTOR_METADATA, FACTOR_NAMES
 
 
-def _b64_img(path: Path | None) -> str:
+def _b64(path: Path | None) -> str:
     if path is None or not path.exists():
         return ""
     return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
@@ -22,42 +29,103 @@ def _esc(val: Any) -> str:
     return html.escape(str(val), quote=True)
 
 
-def _table_html(df: pd.DataFrame, highlight_first: bool = False) -> str:
+def _fmt_money(v: float, signed: bool = False) -> str:
+    sign = ""
+    if v < 0:
+        sign = "-"
+    elif signed and v > 0:
+        sign = "+"
+    return f"{sign}${abs(v):,.2f}"
+
+
+def _fmt_money_int(v: float) -> str:
+    return f"-${abs(v):,.0f}" if v < 0 else f"${v:,.0f}"
+
+
+def _clean_table(
+    df: pd.DataFrame,
+    columns: List[tuple[str, str, str]],
+    highlight_first: bool = False,
+) -> str:
+    """Render a clean table with human labels, aligned columns, and exact formats.
+
+    columns: list of (df_col, header_label, fmt_type) where fmt_type is one of:
+        text | int | pct | spct | money | money0 | f3 | f2 | bool_yn
+    """
     if df.empty:
-        return "<p class='muted'>No rows.</p>"
-    ths = "".join(f"<th>{_esc(c)}</th>" for c in df.columns)
-    rows_html = []
+        return "<p class='empty'>No records.</p>"
+    ths = []
+    for _, label, ftype in columns:
+        align = " class='num'" if ftype not in ("text", "bool_yn") else ""
+        ths.append(f"<th{align}>{_esc(label)}</th>")
+    body = []
     for idx, (_, row) in enumerate(df.iterrows()):
-        cls = " class='hl'" if (highlight_first and idx == 0) else ""
+        tr_cls = " class='row-hl'" if (highlight_first and idx == 0) else ""
         tds = []
-        for col in df.columns:
-            v = row[col]
-            cell_cls = ""
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                hl = str(col).lower()
-                if any(k in hl for k in ("return", "excess", "delta", "pnl", "ic_")):
-                    cell_cls = " class='pos'" if v > 0 else (" class='neg'" if v < 0 else "")
-                if float(v).is_integer() and hl in (
-                    "year", "month", "trades", "dev_trades", "holdout_trades",
-                    "days", "samples", "count", "same_day_exits",
-                ):
-                    txt = str(int(v))
-                elif "sharpe" in hl or "delta" in hl or "ic" in hl:
-                    txt = f"{v:.3f}"
-                else:
-                    txt = f"{v:,.2f}"
+        for col, _, ftype in columns:
+            v = row.get(col, "")
+            cls_parts = []
+            if ftype not in ("text", "bool_yn"):
+                cls_parts.append("num")
+            if ftype == "text":
+                txt = _esc(v)
+            elif ftype == "bool_yn":
+                txt = "Triggered" if bool(v) else "Clear"
+                cls_parts.append("neg" if bool(v) else "muted")
+            elif ftype == "int":
+                txt = f"{int(round(float(v))):,}"
+            elif ftype == "pct":
+                fv = float(v)
+                txt = f"{fv:.1f}%"
+            elif ftype == "spct":
+                fv = float(v)
+                txt = f"{fv:+.2f}%"
+                if fv > 0:
+                    cls_parts.append("pos")
+                elif fv < 0:
+                    cls_parts.append("neg")
+            elif ftype == "money":
+                fv = float(v)
+                txt = _fmt_money(fv)
+            elif ftype == "money0":
+                fv = float(v)
+                txt = _fmt_money_int(fv)
+            elif ftype == "f3":
+                fv = float(v)
+                txt = f"{fv:.3f}"
+            elif ftype == "sf3":
+                fv = float(v)
+                txt = f"{fv:+.3f}"
+                if fv > 0:
+                    cls_parts.append("pos")
+                elif fv < 0:
+                    cls_parts.append("neg")
+            elif ftype == "f2":
+                txt = f"{float(v):.2f}"
             else:
                 txt = _esc(v)
-            tds.append(f"<td{cell_cls}>{txt}</td>")
-        rows_html.append(f"<tr{cls}>{''.join(tds)}</tr>")
-    return f"<div class='tbl-wrap'><table><thead><tr>{ths}</tr></thead><tbody>{''.join(rows_html)}</tbody></table></div>"
+            c_attr = f" class='{' '.join(cls_parts)}'" if cls_parts else ""
+            tds.append(f"<td{c_attr}>{txt}</td>")
+        body.append(f"<tr{tr_cls}>{''.join(tds)}</tr>")
+    return f"<div class='tbl-scroll'><table><thead><tr>{''.join(ths)}</tr></thead><tbody>{''.join(body)}</tbody></table></div>"
+
+
+ICONS = {
+    "overview": '<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+    "trades": '<svg class="ico" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>',
+    "factors": '<svg class="ico" viewBox="0 0 24 24"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-6"/><path d="M22 20v-9"/></svg>',
+    "risk": '<svg class="ico" viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/></svg>',
+    "robust": '<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18"/><path d="M12 3a15 15 0 0 0 0 18"/></svg>',
+    "theme": '<svg class="ico" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>',
+    "download": '<svg class="ico" viewBox="0 0 24 24"><path d="M12 4v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>',
+}
 
 
 def build_dashboard_html(
     out_path: Path,
     cfg: Dict[str, Any],
     summary: Dict[str, Any],
-    chart_paths: Dict[str, Path],
+    chart_suites: Dict[str, Dict[str, Path]],
     trades_df: pd.DataFrame,
     ablation_df: pd.DataFrame,
     annual_df: pd.DataFrame,
@@ -68,6 +136,7 @@ def build_dashboard_html(
     cross_df: pd.DataFrame,
     exit_df: pd.DataFrame | None = None,
     dev_grid_df: pd.DataFrame | None = None,
+    risk_layer_df: pd.DataFrame | None = None,
 ) -> Path:
     sym = cfg["product"]["symbol"]
     dm, db = summary["dev_metrics"], summary["dev_benchmark"]
@@ -82,345 +151,945 @@ def build_dashboard_html(
     ls = summary.get("latest_signal", {})
     rec = summary.get("reconciliation", {})
     exit_df = exit_df if exit_df is not None else pd.DataFrame()
+    risk_layer_df = risk_layer_df if risk_layer_df is not None else pd.DataFrame()
+
+    # Build dual-theme embedded chart JSON map
+    chart_keys = list(set(chart_suites.get("dark", {}).keys()) | set(chart_suites.get("light", {}).keys()))
+    dark_map = {k: _b64(chart_suites.get("dark", {}).get(k)) for k in chart_keys}
+    light_map = {k: _b64(chart_suites.get("light", {}).get(k)) for k in chart_keys}
+    charts_json = json.dumps({"dark": dark_map, "light": light_map}).replace("</", "<\\/")
 
     trades_records = trades_df.to_dict(orient="records") if not trades_df.empty else []
     trades_json = json.dumps(trades_records, default=str).replace("</", "<\\/")
     factor_labels_json = json.dumps({k: FACTOR_METADATA[k]["short"] for k in FACTOR_NAMES}).replace("</", "<\\/")
     weights_json = json.dumps(cfg["factors"]["weights"]).replace("</", "<\\/")
 
-    factor_cards = []
-    for k in FACTOR_NAMES:
-        meta = FACTOR_METADATA[k]
-        badge = "<span class='badge bonus'>BONUS</span>" if meta["is_bonus"] == "Yes" else ""
-        w = cfg["factors"]["weights"][k]
-        factor_cards.append(
-            f"<div class='card fcard'>"
-            f"<div class='fhead'><strong>{_esc(meta['label'])}</strong>{badge}</div>"
-            f"<div class='fmeta'>Locked Weight: <b>{w:.2f}</b></div>"
-            f"<p>{_esc(meta['rationale'])}</p>"
-            f"<code>{_esc(meta['formula'])}</code>"
-            f"</div>"
-        )
+    def _chart_img(key: str, alt: str) -> str:
+        src = dark_map.get(key, "")
+        if not src:
+            return ""
+        return f"<img class='chart' data-chart='{_esc(key)}' src='{src}' alt='{_esc(alt)}' />"
 
-    latest_bars_html = ""
+    # Centered zero-axis factor rows for the latest bar snapshot
+    latest_rows_html = ""
     if ls.get("contributions"):
-        rows = []
+        buf = []
         for k in FACTOR_NAMES:
             raw = float(ls["factor_values"].get(k, 0.0))
             c = float(ls["contributions"].get(k, 0.0))
-            pct = min(abs(c) / 0.25, 1.0) * 100.0
-            cls = "pos" if c >= 0 else "neg"
-            rows.append(
-                f"<div class='bar-row'>"
-                f"<span>{_esc(FACTOR_METADATA[k]['short'])}</span>"
-                f"<span style='text-align:right;'>{raw:+.2f}</span>"
-                f"<div class='bar-track'><div class='bar-fill {cls}' style='width:{pct:.1f}%'></div></div>"
-                f"<span class='{cls}' style='text-align:right;'>{c:+.3f}</span>"
+            half_pct = min(abs(c) / 0.25, 1.0) * 50.0
+            if c >= 0:
+                fill = f"<div class='g-fill pos' style='left:50%; width:{half_pct:.1f}%'></div>"
+                c_cls = "pos"
+            else:
+                fill = f"<div class='g-fill neg' style='left:{50.0 - half_pct:.1f}%; width:{half_pct:.1f}%'></div>"
+                c_cls = "neg"
+            buf.append(
+                f"<div class='gauge-row'>"
+                f"<span class='g-name'>{_esc(FACTOR_METADATA[k]['short'])}</span>"
+                f"<span class='g-raw mono'>{raw:+.2f}</span>"
+                f"<div class='g-track'><div class='g-zero'></div>{fill}</div>"
+                f"<span class='g-val mono {c_cls}'>{c:+.3f}</span>"
                 f"</div>"
             )
-        latest_bars_html = "".join(rows)
+        latest_rows_html = "".join(buf)
 
-    def _kpi(title: str, value: str, sub: str, accent: str = "") -> str:
-        return (
-            f"<div class='kpi {accent}'>"
-            f"<div class='kpi-label'>{_esc(title)}</div>"
-            f"<div class='kpi-val'>{_esc(value)}</div>"
-            f"<div class='kpi-sub'>{_esc(sub)}</div>"
-            f"</div>"
+    # Clean 5-row factor specification ledger (replaces orphan 3+2 cards)
+    factor_ledger_rows = []
+    for k in FACTOR_NAMES:
+        meta = FACTOR_METADATA[k]
+        w = float(cfg["factors"]["weights"][k])
+        tag = " <span class='tag-quiet'>Cross-asset</span>" if meta["is_bonus"] == "Yes" else ""
+        factor_ledger_rows.append(
+            f"<tr>"
+            f"<td><div class='f-title'>{_esc(meta['label'])}{tag}</div><div class='f-desc'>{_esc(meta['rationale'])}</div></td>"
+            f"<td class='num mono'>{w:.2f}<div class='w-bar'><span style='width:{w*250:.0f}%'></span></div></td>"
+            f"<td><code class='formula'>{_esc(meta['formula'])}</code></td>"
+            f"</tr>"
         )
-
-    dd_ratio = abs(hb["Max Drawdown (%)"] / hm["Max Drawdown (%)"]) if hm["Max Drawdown (%)"] else 0.0
-    kpis = "".join(
-        [
-            _kpi("Holdout Return (Unseen)", f"{hm['Total Return (%)']:+.2f}%", f"B&H: {hb['Total Return (%)']:+.2f}% | 2025-2026", "blue"),
-            _kpi("Holdout Max Drawdown", f"{hm['Max Drawdown (%)']:.2f}%", f"B&H: {hb['Max Drawdown (%)']:.2f}% ({dd_ratio:.1f}x lower)", "green"),
-            _kpi("Holdout Win Rate", f"{hm['Win Rate (%)']:.1f}%", f"{int(hm['Total Trades'])} trades | Sharpe {hm['Sharpe Ratio']:.3f}", "blue"),
-            _kpi("Market Beta (Full)", f"{rr.get('beta', 0):.3f}", f"Vol {fm['Annualized Volatility (%)']:.2f}% vs {fb['Annualized Volatility (%)']:.2f}% B&H", "purple"),
-            _kpi("Avg Exposure / Capture", f"{rr.get('avg_exposure_pct', 0):.1f}%", f"Up {rr.get('monthly_upside_capture_pct', 0):.1f}% / Dn {rr.get('monthly_downside_capture_pct', 0):.1f}%", ""),
-            _kpi("Circuit Breaker (-12%)", "NEVER HIT" if not fm["Circuit Breaker Triggered"] else "TRIGGERED", f"Worst DD: {fm['Max Drawdown (%)']:.2f}% | Audit diff ${rec.get('rounding_diff',0):+.2f}", "green" if not fm["Circuit Breaker Triggered"] else "red"),
-        ]
+    factor_ledger_html = (
+        "<div class='tbl-scroll'><table class='spec-tbl'>"
+        "<thead><tr><th>Factor and rationale</th><th class='num'>Weight</th><th>Causal formula</th></tr></thead>"
+        f"<tbody>{''.join(factor_ledger_rows)}</tbody></table></div>"
     )
 
-    vix_card = ""
-    if chart_paths.get("vix_and_vol_regime"):
-        vix_card = f"""
-        <div class="card">
-          <h3>External Cross-Check: CBOE ^VIX vs Internal Volatility Regime Factor</h3>
-          <p class="muted">Correlation: <b>r = {vs.get('corr_vix_vs_vol_regime', 0)}</b> (VIX vs factor) &middot; <b>r = {vs.get('corr_vix_vs_rv20', 0)}</b> (VIX vs RV20) &middot; Avg VIX when vetoed: <b>{vs.get('avg_vix_when_vetoed', 0)}</b> vs <b>{vs.get('avg_vix_otherwise', 0)}</b> otherwise ({vs.get('vix_gt_30_days', 0)} panic days VIX&ge;30).</p>
-          <img class="chart" src="{_b64_img(chart_paths['vix_and_vol_regime'])}" alt="VIX Validation" />
-        </div>"""
-
-    sens_card = ""
-    if chart_paths.get("dev_sensitivity_and_exits"):
-        sens_card = f"""
-        <div class="card">
-          <h3>Dev-Only Parameter Plateau &amp; Exit-Type Forensics</h3>
-          <p class="muted">Entry threshold &times; stop-loss grid evaluated strictly on Dev (2020-2024) &mdash; zero Holdout tuning. Star (*) marks our locked config.</p>
-          <img class="chart" src="{_b64_img(chart_paths['dev_sensitivity_and_exits'])}" alt="Dev Sensitivity and Exits" />
-          <div style="margin-top:12px;">{_table_html(exit_df)}</div>
-        </div>"""
+    dd_ratio = abs(hb["Max Drawdown (%)"] / hm["Max Drawdown (%)"]) if hm["Max Drawdown (%)"] else 0.0
+    annual_tbl = _clean_table(
+        annual_df,
+        [
+            ("year", "Year", "int"),
+            ("strategy_return_pct", "Factor5", "spct"),
+            ("benchmark_return_pct", f"{sym} B&H", "spct"),
+            ("excess_return_pct", "Excess", "spct"),
+            ("max_drawdown_pct", "Max DD", "spct"),
+            ("end_equity", "End equity", "money0"),
+        ],
+    )
+    regime_tbl = _clean_table(
+        regime_df,
+        [
+            ("regime", "Regime", "text"),
+            ("days", "Days", "int"),
+            ("share_pct", "Share", "pct"),
+            ("strategy_ann_ret_pct", "Factor5 ann.", "spct"),
+            ("benchmark_ann_ret_pct", "B&H ann.", "spct"),
+            ("avg_exposure_pct", "Exposure", "pct"),
+        ],
+    )
+    ablation_tbl = _clean_table(
+        ablation_df,
+        [
+            ("label", "Variant", "text"),
+            ("dev_return_pct", "Dev ret.", "spct"),
+            ("dev_sharpe", "Dev Sharpe", "f3"),
+            ("dev_max_dd_pct", "Dev DD", "spct"),
+            ("holdout_return_pct", "Holdout ret.", "spct"),
+            ("holdout_sharpe", "Holdout Sharpe", "f3"),
+            ("holdout_max_dd_pct", "Holdout DD", "spct"),
+            ("holdout_trades", "Trades", "int"),
+            ("holdout_sharpe_delta", "Holdout Δ", "sf3"),
+        ],
+        highlight_first=True,
+    )
+    ic_tbl = _clean_table(
+        ic_df,
+        [
+            ("factor", "Factor", "text"),
+            ("ic_5d", "5D IC", "sf3"),
+            ("ic_20d", "20D IC", "sf3"),
+            ("ic_60d", "60D IC", "sf3"),
+            ("ic_120d", "120D IC", "sf3"),
+            ("q_icir_20d", "Q-ICIR", "sf3"),
+        ],
+    )
+    exit_tbl = _clean_table(
+        exit_df,
+        [
+            ("exit_type", "Exit mechanism", "text"),
+            ("count", "Trades", "int"),
+            ("share_pct", "Share", "pct"),
+            ("avg_pnl_pct", "Avg P&L", "spct"),
+            ("total_pnl_usd", "Total P&L", "money"),
+            ("avg_hold_days", "Avg days", "f2"),
+        ],
+    )
+    risk_layer_tbl = _clean_table(
+        risk_layer_df,
+        [
+            ("configuration", "Configuration", "text"),
+            ("return_pct", "Return", "spct"),
+            ("sharpe", "Sharpe", "f3"),
+            ("max_dd_pct", "Max DD", "spct"),
+            ("ann_vol_pct", "Ann. vol", "pct"),
+            ("win_rate_pct", "Win rate", "pct"),
+            ("trades", "Trades", "int"),
+        ],
+        highlight_first=True,
+    )
+    stress_tbl = _clean_table(
+        stress_df,
+        [
+            ("scenario", "Scenario", "text"),
+            ("total_return_pct", "Return", "spct"),
+            ("sharpe", "Sharpe", "f3"),
+            ("max_dd_pct", "Max DD", "spct"),
+            ("win_rate_pct", "Win rate", "pct"),
+            ("circuit_breaker", "Breaker", "bool_yn"),
+        ],
+        highlight_first=True,
+    )
+    cost_tbl = _clean_table(
+        cost_df,
+        [
+            ("cost_multiplier", "Multiplier", "text"),
+            ("commission_pct_side", "Comm / side", "pct"),
+            ("slippage_bps_side", "Slip bps", "f2"),
+            ("round_trip_bps", "Round-trip bps", "f2"),
+            ("total_return_pct", "Return", "spct"),
+            ("sharpe", "Sharpe", "f3"),
+            ("max_dd_pct", "Max DD", "spct"),
+            ("commissions_usd", "Fees paid", "money"),
+        ],
+    )
+    cross_tbl = _clean_table(
+        cross_df,
+        [
+            ("symbol", "Symbol", "text"),
+            ("role", "Role", "text"),
+            ("return_pct", "Factor5", "spct"),
+            ("bh_return_pct", "B&H", "spct"),
+            ("sharpe", "Sharpe", "f3"),
+            ("bh_sharpe", "B&H Sharpe", "f3"),
+            ("max_dd_pct", "Max DD", "spct"),
+            ("bh_max_dd_pct", "B&H DD", "spct"),
+            ("trades", "Trades", "int"),
+        ],
+        highlight_first=True,
+    )
 
     page = f"""<!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Factor5 Trading Decision System — {_esc(sym)}</title>
+<title>Factor5 — {_esc(sym)} research ledger</title>
 <style>
   :root {{
-    --bg:#0b1120; --surface:#111827; --card:#172033; --border:#25334a;
-    --text:#e2e8f0; --muted:#94a3b8; --blue:#3b82f6; --green:#22c55e;
-    --red:#ef4444; --amber:#f59e0b; --purple:#a855f7; --code-bg:#0f172a;
-    --thead:#0f172a; --header-bg:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);
+    --sidebar: #0f0f10;
+    --bg: #141415;
+    --card: #19191b;
+    --raised: #232325;
+    --line: rgba(237, 237, 237, 0.08);
+    --line-strong: rgba(237, 237, 237, 0.14);
+    --text: #ededed;
+    --sub: #a1a1a6;
+    --muted: #85858b;
+    --accent: #4f8df9;
+    --pos: #4cc38a;
+    --neg: #e5484d;
+    --brass: #c99a4e;
+    --row-hover: rgba(237, 237, 237, 0.035);
+    --row-sel: rgba(79, 141, 249, 0.12);
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --shadow-sm: none;
   }}
   html[data-theme="light"] {{
-    --bg:#f8fafc; --surface:#ffffff; --card:#ffffff; --border:#cbd5e1;
-    --text:#0f172a; --muted:#475569; --code-bg:#f1f5f9; --thead:#f1f5f9;
-    --header-bg:linear-gradient(135deg,#0f172a 0%,#1e3a8a 100%);
+    --sidebar: #f4f4f5;
+    --bg: #fafafa;
+    --card: #ffffff;
+    --raised: #f4f4f5;
+    --line: rgba(23, 23, 23, 0.08);
+    --line-strong: rgba(23, 23, 23, 0.14);
+    --text: #171717;
+    --sub: #525252;
+    --muted: #737373;
+    --accent: #2563eb;
+    --pos: #16a34a;
+    --neg: #dc2626;
+    --brass: #9a6f20;
+    --row-hover: rgba(23, 23, 23, 0.03);
+    --row-sel: rgba(37, 99, 235, 0.08);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
   }}
-  * {{ box-sizing:border-box; }}
-  body {{ margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.45; transition:background 0.2s, color 0.2s; }}
-  header {{ background:var(--header-bg); color:#f8fafc; border-bottom:1px solid var(--border); padding:20px 28px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; }}
-  header h1 {{ margin:0; font-size:1.38rem; letter-spacing:-0.015em; }}
-  header .sub {{ color:#cbd5e1; font-size:0.86rem; margin-top:4px; }}
-  .hdr-right {{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; }}
-  .pill {{ display:inline-block; background:rgba(59,130,246,0.22); color:#dbeafe; border:1px solid #60a5fa; padding:4px 11px; border-radius:999px; font-size:0.75rem; font-weight:600; }}
-  .btn {{ background:var(--code-bg); color:var(--text); border:1px solid var(--border); border-radius:7px; padding:6px 12px; cursor:pointer; font-size:0.8rem; font-weight:600; }}
-  .btn:hover {{ border-color:var(--blue); }}
-  nav {{ display:flex; gap:6px; padding:10px 28px 0; border-bottom:1px solid var(--border); flex-wrap:wrap; background:var(--surface); }}
-  nav button {{ background:none; border:none; border-bottom:2.5px solid transparent; color:var(--muted); padding:10px 15px; cursor:pointer; font-size:0.88rem; font-weight:600; }}
-  nav button:hover {{ color:var(--text); }}
-  nav button.active {{ color:var(--blue); border-bottom-color:var(--blue); }}
-  main {{ max-width:1420px; margin:0 auto; padding:22px 28px 50px; }}
-  section.tab {{ display:none; }}
-  section.tab.active {{ display:block; }}
-  .kpi-grid {{ display:grid; grid-template-columns:repeat(auto-fit, minmax(200px,1fr)); gap:12px; margin-bottom:20px; }}
-  .kpi {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px 16px; }}
-  .kpi.blue {{ border-left:3.5px solid var(--blue); }}
-  .kpi.green {{ border-left:3.5px solid var(--green); }}
-  .kpi.red {{ border-left:3.5px solid var(--red); }}
-  .kpi.purple {{ border-left:3.5px solid var(--purple); }}
-  .kpi-label {{ color:var(--muted); font-size:0.74rem; text-transform:uppercase; letter-spacing:0.04em; }}
-  .kpi-val {{ font-size:1.45rem; font-weight:700; margin:4px 0; }}
-  .kpi-sub {{ color:var(--muted); font-size:0.77rem; }}
-  .card {{ background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px 18px; margin-bottom:16px; }}
-  .card h2, .card h3 {{ margin:0 0 10px; font-size:1.03rem; }}
-  .grid-2 {{ display:grid; grid-template-columns:repeat(auto-fit, minmax(380px,1fr)); gap:16px; }}
-  .fcard p {{ font-size:0.84rem; margin:6px 0 8px; opacity:0.9; }}
-  .fcard code {{ display:block; background:var(--code-bg); border:1px solid var(--border); border-radius:6px; padding:6px 8px; font-size:0.72rem; color:#60a5fa; word-break:break-word; }}
-  .fhead {{ display:flex; justify-content:space-between; align-items:center; gap:8px; }}
-  .fmeta {{ color:var(--muted); font-size:0.8rem; margin-top:2px; }}
-  .badge {{ font-size:0.68rem; padding:2px 8px; border-radius:999px; font-weight:700; }}
-  .badge.bonus {{ background:#78350f; color:#fcd34d; border:1px solid #f59e0b; }}
-  .badge.action {{ background:#1e3a8a; color:#bfdbfe; border:1px solid #3b82f6; font-size:0.76rem; padding:3px 10px; }}
-  img.chart {{ width:100%; border-radius:8px; background:#fff; padding:4px; border:1px solid var(--border); }}
-  .tbl-wrap {{ overflow-x:auto; }}
-  table {{ width:100%; border-collapse:collapse; font-size:0.82rem; }}
-  th, td {{ padding:8px 10px; border-bottom:1px solid var(--border); text-align:left; white-space:nowrap; }}
-  th {{ color:var(--blue); font-weight:600; background:var(--thead); position:sticky; top:0; cursor:pointer; user-select:none; }}
-  tr.hl td {{ background:rgba(59,130,246,0.12); font-weight:600; }}
-  td.pos {{ color:#16a34a; font-weight:600; }}
-  html[data-theme="dark"] td.pos {{ color:#4ade80; }}
-  td.neg {{ color:#dc2626; font-weight:600; }}
-  html[data-theme="dark"] td.neg {{ color:#f87171; }}
-  .muted {{ color:var(--muted); font-size:0.84rem; }}
-  .controls {{ display:flex; flex-wrap:wrap; gap:10px; margin-bottom:12px; align-items:center; }}
-  .controls input, .controls select {{ background:var(--code-bg); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:7px 10px; font-size:0.84rem; }}
-  tr.clickable {{ cursor:pointer; }}
-  tr.clickable:hover td {{ background:rgba(148,163,184,0.12); }}
-  tr.selected td {{ background:rgba(59,130,246,0.18) !important; }}
-  .detail-box {{ background:var(--code-bg); border:1px solid var(--border); border-radius:8px; padding:14px 16px; margin-top:12px; }}
-  .bar-row {{ display:grid; grid-template-columns:165px 76px 1fr 75px; gap:10px; align-items:center; margin:6px 0; font-size:0.82rem; }}
-  .bar-track {{ height:12px; background:rgba(148,163,184,0.18); border-radius:6px; overflow:hidden; }}
-  .bar-fill {{ height:100%; border-radius:6px; }}
-  .bar-fill.pos {{ background:var(--green); }}
-  .bar-fill.neg {{ background:var(--red); }}
-  footer {{ text-align:center; color:var(--muted); font-size:0.78rem; padding:18px; border-top:1px solid var(--border); }}
+  * {{ box-sizing: border-box; }}
+  html, body {{ margin: 0; padding: 0; }}
+  body {{
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    transition: background-color 160ms var(--ease), color 160ms var(--ease);
+  }}
+  .mono {{ font-family: ui-monospace, "Cascadia Mono", SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }}
+  .app {{ display: flex; min-height: 100vh; }}
+
+  /* Sidebar */
+  aside {{
+    width: 248px;
+    flex-shrink: 0;
+    background: var(--sidebar);
+    border-right: 1px solid var(--line);
+    padding: 20px 12px;
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+  }}
+  .brand {{
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 12px 20px;
+  }}
+  .brand-name {{ font-size: 16px; font-weight: 500; letter-spacing: -0.01em; color: var(--text); }}
+  .brand-sub {{ font-size: 12px; color: var(--muted); }}
+  .nav-group-label {{
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--muted);
+    padding: 20px 12px 8px;
+  }}
+  .nav-group-label:first-of-type {{ padding-top: 4px; }}
+  .nav-btn {{
+    width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: var(--sub);
+    font-size: 14px;
+    font-weight: 400;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 140ms var(--ease), color 140ms var(--ease), border-color 140ms var(--ease);
+  }}
+  .nav-btn:hover {{ background: var(--row-hover); color: var(--text); }}
+  .nav-btn.active {{
+    background: var(--raised);
+    border-color: var(--line);
+    color: var(--text);
+    font-weight: 500;
+  }}
+  .nav-btn:focus-visible, .btn:focus-visible, input:focus-visible, select:focus-visible {{
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }}
+  .ico {{ width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: 0.85; }}
+  .nav-label {{ flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+  kbd {{
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 1px 5px;
+    line-height: 1.3;
+  }}
+  .sidebar-spacer {{ flex: 1; }}
+  .side-meta {{
+    border-top: 1px solid var(--line);
+    padding: 16px 12px 4px;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.65;
+  }}
+  .side-meta-row {{ display: flex; justify-content: space-between; gap: 8px; }}
+  .side-meta-val {{ color: var(--sub); }}
+
+  /* Main stage */
+  .main {{
+    flex: 1;
+    min-width: 0;
+    max-width: 1280px;
+    padding: 24px 32px 64px;
+  }}
+  .topbar {{
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 24px;
+  }}
+  .page-title {{ margin: 0; font-size: 28px; line-height: 1.15; font-weight: 500; letter-spacing: -0.02em; }}
+  .page-sub {{ margin: 4px 0 0; font-size: 13px; color: var(--muted); }}
+  .top-actions {{ display: flex; align-items: center; gap: 8px; flex-shrink: 0; }}
+  .btn {{
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    box-shadow: var(--shadow-sm);
+    transition: background-color 140ms var(--ease), border-color 140ms var(--ease), transform 120ms var(--ease);
+  }}
+  .btn:hover {{ background: var(--raised); border-color: var(--line-strong); }}
+  .btn:active {{ transform: scale(0.98); }}
+
+  /* Sections */
+  section.tab {{ display: none; }}
+  section.tab.active {{
+    display: block;
+    animation: enter 280ms var(--ease);
+  }}
+  @keyframes enter {{
+    from {{ opacity: 0; transform: translateY(6px); }}
+    to {{ opacity: 1; transform: translateY(0); }}
+  }}
+
+  /* KPI row: numbers only, equal heights, no color stripes */
+  .kpi-row {{
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+    margin-bottom: 24px;
+  }}
+  .kpi {{
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 20px;
+    box-shadow: var(--shadow-sm);
+  }}
+  .kpi-label {{ font-size: 12px; color: var(--muted); margin-bottom: 8px; }}
+  .kpi-val {{
+    font-size: 28px;
+    line-height: 1.05;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 8px;
+  }}
+  .kpi-val.accent {{ color: var(--accent); }}
+  .kpi-delta {{ font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }}
+
+  /* Cards & grids */
+  .card {{
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 20px 24px;
+    margin-bottom: 20px;
+    box-shadow: var(--shadow-sm);
+  }}
+  .card-head {{
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    margin-bottom: 12px;
+  }}
+  .card-title {{ margin: 0; font-size: 15px; font-weight: 500; color: var(--text); }}
+  .card-note {{ margin: 0 0 12px; font-size: 13px; color: var(--muted); }}
+  .card-meta {{ font-size: 12px; color: var(--muted); }}
+  .split-main {{
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+    gap: 20px;
+    margin-bottom: 20px;
+  }}
+  .split-even {{
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    margin-bottom: 20px;
+  }}
+  .split-main > .card, .split-even > .card {{ margin-bottom: 0; }}
+  img.chart {{ width: 100%; height: auto; display: block; border-radius: 8px; }}
+
+  /* Centered zero-axis factor gauges (Signature detail) */
+  .gauge-row {{
+    display: grid;
+    grid-template-columns: 128px 56px minmax(100px, 1fr) 60px;
+    gap: 12px;
+    align-items: center;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+  }}
+  .gauge-row:last-child {{ border-bottom: none; }}
+  .g-name {{ color: var(--sub); white-space: nowrap; }}
+  .g-raw {{ color: var(--muted); text-align: right; font-size: 12px; }}
+  .g-val {{ text-align: right; font-size: 12px; font-weight: 500; }}
+  .g-track {{
+    height: 8px;
+    background: var(--raised);
+    border-radius: 4px;
+    position: relative;
+    overflow: hidden;
+  }}
+  .g-zero {{
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--line-strong);
+    z-index: 2;
+  }}
+  .g-fill {{ position: absolute; top: 0; bottom: 0; border-radius: 2px; transition: width 220ms var(--ease); }}
+  .g-fill.pos {{ background: var(--pos); }}
+  .g-fill.neg {{ background: var(--neg); }}
+
+  /* Tables */
+  .tbl-scroll {{ overflow-x: auto; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
+  th, td {{
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    white-space: nowrap;
+  }}
+  th {{
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+    background: var(--card);
+    position: sticky;
+    top: 0;
+    user-select: none;
+  }}
+  th.sortable {{ cursor: pointer; }}
+  th.sortable:hover {{ color: var(--text); }}
+  th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
+  tr.row-hl td {{ background: var(--row-hover); font-weight: 500; }}
+  tr.clickable {{ cursor: pointer; transition: background-color 120ms var(--ease); }}
+  tr.clickable:hover td {{ background: var(--row-hover); }}
+  tr.selected td {{ background: var(--row-sel); }}
+  .pos {{ color: var(--pos); }}
+  .neg {{ color: var(--neg); }}
+  .muted {{ color: var(--muted); }}
+  .empty {{ font-size: 13px; color: var(--muted); margin: 0; }}
+
+  /* Factor spec ledger */
+  .spec-tbl td {{ white-space: normal; vertical-align: top; padding: 12px; }}
+  .f-title {{ font-weight: 500; color: var(--text); margin-bottom: 4px; }}
+  .f-desc {{ font-size: 12px; color: var(--sub); line-height: 1.45; }}
+  .w-bar {{ height: 4px; background: var(--raised); border-radius: 2px; margin-top: 8px; overflow: hidden; }}
+  .w-bar span {{ display: block; height: 100%; background: var(--accent); }}
+  code.formula {{
+    display: block;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 11px;
+    color: var(--sub);
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 6px 8px;
+    line-height: 1.45;
+  }}
+  .tag-quiet {{
+    display: inline-block;
+    margin-left: 8px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--brass);
+    border: 1px solid rgba(201, 154, 78, 0.35);
+    border-radius: 4px;
+    padding: 1px 6px;
+    vertical-align: middle;
+  }}
+  .status-text {{
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--sub);
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 3px 8px;
+  }}
+
+  /* Trade controls & inspector */
+  .controls {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }}
+  .controls input, .controls select {{
+    height: 36px;
+    padding: 0 12px;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 13px;
+  }}
+  .controls input {{ width: 220px; }}
+  .inspector {{
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 16px 20px;
+    margin-top: 16px;
+  }}
+  .inspector-head {{
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 8px;
+  }}
+  .inspector-meta {{ font-size: 12px; color: var(--sub); margin: 12px 0 0; line-height: 1.55; }}
+  .inspector-meta b {{ font-weight: 500; color: var(--text); }}
+
+  /* Stat list */
+  .kv-list {{ margin: 0; padding: 0; list-style: none; }}
+  .kv-list li {{
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+  }}
+  .kv-list li:last-child {{ border-bottom: none; }}
+  .kv-k {{ color: var(--sub); }}
+  .kv-v {{ color: var(--text); font-family: ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; text-align: right; }}
+
+  footer {{
+    margin-top: 32px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }}
+
+  @media (max-width: 1080px) {{
+    .app {{ flex-direction: column; }}
+    aside {{ width: 100%; height: auto; position: static; border-right: none; border-bottom: 1px solid var(--line); }}
+    .kpi-row {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+    .split-main, .split-even {{ grid-template-columns: 1fr; }}
+    .main {{ padding: 20px 16px 48px; }}
+  }}
 </style>
 </head>
 <body>
-<header>
-  <div>
-    <h1>Factor5 Trading Decision System &mdash; {_esc(sym)}</h1>
-    <div class="sub">US Equities ({_esc(cfg['product']['market'])}) &middot; Bonus Cross-Asset Signal: HYG/IEF Credit Spread &middot; Zero-Lookahead Next-Open Execution</div>
-  </div>
-  <div class="hdr-right">
-    <span class="pill">Offline Reproducible &middot; Locked Pre-Holdout Weights</span>
-    <button class="btn" id="themeBtn" onclick="toggleTheme()">Light Mode</button>
-  </div>
-</header>
-<nav>
-  <button class="active" data-tab="overview" onclick="openTab('overview', this)">Overview</button>
-  <button data-tab="trades" onclick="openTab('trades', this)">Trade Explorer ({len(trades_records)})</button>
-  <button data-tab="factors" onclick="openTab('factors', this)">Factors &amp; Ablation</button>
-  <button data-tab="risk" onclick="openTab('risk', this)">Risk, VIX &amp; Stress</button>
-  <button data-tab="robust" onclick="openTab('robust', this)">Costs &amp; Generalization</button>
-</nav>
-<main>
-  <section id="tab-overview" class="tab active">
-    <div class="kpi-grid">{kpis}</div>
-    <div class="grid-2">
-      <div class="card" style="grid-column: span 1;">
-        <div class="fhead">
-          <h3 style="margin:0;">Latest Bar Signal Snapshot ({_esc(ls.get('date',''))})</h3>
-          <span class="badge action">{_esc(ls.get('action','STAY_OUT'))}</span>
+<div class="app">
+  <aside>
+    <div class="brand">
+      <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="2" y="13" width="3" height="9" rx="1" fill="var(--muted)" />
+        <rect x="6.5" y="9" width="3" height="13" rx="1" fill="var(--sub)" />
+        <rect x="11" y="5" width="3" height="17" rx="1" fill="var(--accent)" />
+        <rect x="15.5" y="11" width="3" height="11" rx="1" fill="var(--sub)" />
+        <rect x="20" y="7" width="3" height="15" rx="1" fill="var(--brass)" />
+      </svg>
+      <div>
+        <div class="brand-name">Factor5</div>
+        <div class="brand-sub">{_esc(sym)} research ledger</div>
+      </div>
+    </div>
+
+    <div class="nav-group-label">Analysis</div>
+    <button class="nav-btn active" data-tab="overview" onclick="openTab('overview', this)">
+      {ICONS['overview']}<span class="nav-label">Overview</span><kbd>1</kbd>
+    </button>
+    <button class="nav-btn" data-tab="trades" onclick="openTab('trades', this)">
+      {ICONS['trades']}<span class="nav-label">Trade ledger</span><kbd>2</kbd>
+    </button>
+
+    <div class="nav-group-label">Research</div>
+    <button class="nav-btn" data-tab="factors" onclick="openTab('factors', this)">
+      {ICONS['factors']}<span class="nav-label">Factors and IC</span><kbd>3</kbd>
+    </button>
+    <button class="nav-btn" data-tab="risk" onclick="openTab('risk', this)">
+      {ICONS['risk']}<span class="nav-label">Risk and stress</span><kbd>4</kbd>
+    </button>
+    <button class="nav-btn" data-tab="robust" onclick="openTab('robust', this)">
+      {ICONS['robust']}<span class="nav-label">Costs and checks</span><kbd>5</kbd>
+    </button>
+
+    <div class="sidebar-spacer"></div>
+    <div class="side-meta">
+      <div class="side-meta-row"><span>Instrument</span><span class="side-meta-val mono">{_esc(sym)}</span></div>
+      <div class="side-meta-row"><span>Exchange</span><span class="side-meta-val">NYSE Arca</span></div>
+      <div class="side-meta-row"><span>Credit proxy</span><span class="side-meta-val mono">HYG/IEF</span></div>
+      <div class="side-meta-row"><span>Round-trip cost</span><span class="side-meta-val mono">16 bps</span></div>
+      <div class="side-meta-row"><span>Audit diff</span><span class="side-meta-val mono">{_fmt_money(float(rec.get('rounding_diff', 0)), signed=True)}</span></div>
+      <div class="side-meta-row"><span>Shortcuts</span><span class="side-meta-val"><kbd>T</kbd> <kbd>/</kbd></span></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <div>
+        <h1 class="page-title" id="pageTitle">Overview</h1>
+        <p class="page-sub">Dev {cfg['splits']['dev_start']} to {cfg['splits']['dev_end']} &middot; Unseen holdout {cfg['splits']['holdout_start']} to {cfg['splits']['holdout_end']} &middot; Next-open causal fills</p>
+      </div>
+      <div class="top-actions">
+        <button class="btn" id="themeBtn" onclick="toggleTheme()">{ICONS['theme']}<span id="themeTxt">Light theme</span></button>
+      </div>
+    </div>
+
+    <!-- OVERVIEW -->
+    <section id="tab-overview" class="tab active">
+      <div class="kpi-row">
+        <div class="kpi">
+          <div class="kpi-label">Unseen holdout return</div>
+          <div class="kpi-val accent">{hm['Total Return (%)']:+.2f}%</div>
+          <div class="kpi-delta">vs {hb['Total Return (%)']:+.2f}% {_esc(sym)} buy and hold</div>
         </div>
-        <p class="muted" style="margin:6px 0 8px;">Close: <b>${ls.get('close',0):.2f}</b> &middot; Composite Score: <b>{ls.get('score',0):+.3f}</b> &middot; Hard Stop Plan: <b>${ls.get('suggested_stop_price',0):.2f}</b> &middot; Trail Trigger: <b>${ls.get('suggested_trail_trigger',0):.2f}</b></p>
-        {latest_bars_html}
+        <div class="kpi">
+          <div class="kpi-label">Holdout max drawdown</div>
+          <div class="kpi-val">{hm['Max Drawdown (%)']:.2f}%</div>
+          <div class="kpi-delta">{dd_ratio:.1f}x smaller vs {hb['Max Drawdown (%)']:.2f}% B&amp;H</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Holdout win rate</div>
+          <div class="kpi-val">{hm['Win Rate (%)']:.1f}%</div>
+          <div class="kpi-delta">{int(hm['Total Trades'])} trades &middot; Sharpe {hm['Sharpe Ratio']:.3f}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Market beta (full)</div>
+          <div class="kpi-val">{rr.get('beta', 0):.3f}</div>
+          <div class="kpi-delta">{fm['Annualized Volatility (%)']:.2f}% vol vs {fb['Annualized Volatility (%)']:.2f}% B&amp;H</div>
+        </div>
       </div>
-      <div class="card">
-        <h3>Annual Strategy vs {_esc(sym)} Buy &amp; Hold</h3>
-        {_table_html(annual_df)}
-      </div>
-    </div>
-    <div class="card">
-      <h2>Equity Curve &amp; Drawdown (Dev 2020-2024 vs Unseen Holdout 2025-2026)</h2>
-      <img class="chart" src="{_b64_img(chart_paths['equity_and_drawdown'])}" alt="Equity and Drawdown" />
-    </div>
-    <div class="grid-2">
-      <div class="card">
-        <h3>Market Regime Breakdown</h3>
-        {_table_html(regime_df)}
-      </div>
-      <div class="card">
-        <h3>Monthly Strategy Returns Heatmap</h3>
-        <img class="chart" src="{_b64_img(chart_paths['monthly_returns_heatmap'])}" alt="Monthly Returns Heatmap" />
-      </div>
-    </div>
-  </section>
 
-  <section id="tab-trades" class="tab">
-    <div class="card">
-      <div class="fhead" style="margin-bottom:8px;">
-        <h2 style="margin:0;">Interactive Trade Explorer (Click any row for 5-factor attribution)</h2>
-        <button class="btn" onclick="exportCsv()">Export Filtered CSV</button>
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Equity curve and drawdown</h2>
+          <span class="card-meta mono">Full span {fm['Total Return (%)']:+.2f}% &middot; {int(fm['Total Trades'])} trades &middot; Breaker {'clear' if not fm['Circuit Breaker Triggered'] else 'hit'}</span>
+        </div>
+        {_chart_img('equity_and_drawdown', 'Portfolio value and drawdown')}
       </div>
-      <div class="controls">
-        <input id="tradeSearch" type="text" placeholder="Search date, exit type, reason..." oninput="renderTrades()" />
-        <select id="exitFilter" onchange="renderTrades()">
-          <option value="ALL">All Exit Types</option>
-          <option value="SIGNAL">SIGNAL</option>
-          <option value="STOP_LOSS">STOP_LOSS</option>
-          <option value="TRAILING_STOP">TRAILING_STOP</option>
-          <option value="CIRCUIT_BREAKER">CIRCUIT_BREAKER</option>
-        </select>
-        <select id="outcomeFilter" onchange="renderTrades()">
-          <option value="ALL">All Outcomes</option>
-          <option value="WIN">Winners Only</option>
-          <option value="LOSS">Losers Only</option>
-        </select>
-        <span class="muted" id="tradeCount"></span>
-      </div>
-      <div class="tbl-wrap" style="max-height:360px; overflow-y:auto;">
-        <table>
-          <thead><tr>
-            <th onclick="sortTrades('trade_id')">#</th>
-            <th onclick="sortTrades('entry_date')">Entry</th>
-            <th onclick="sortTrades('exit_date')">Exit</th>
-            <th onclick="sortTrades('shares')">Shares</th>
-            <th onclick="sortTrades('entry_price')">Entry $</th>
-            <th onclick="sortTrades('exit_price')">Exit $</th>
-            <th onclick="sortTrades('position_pct')">Size %</th>
-            <th onclick="sortTrades('entry_score')">Score</th>
-            <th onclick="sortTrades('pnl_pct')">P&amp;L %</th>
-            <th onclick="sortTrades('pnl_dollars')">P&amp;L $</th>
-            <th onclick="sortTrades('holding_days')">Days</th>
-            <th onclick="sortTrades('exit_type')">Exit Type</th>
-          </tr></thead>
-          <tbody id="tradeBody"></tbody>
-        </table>
-      </div>
-      <div id="tradeDetail" class="detail-box muted">Click a trade row above to inspect its exact 5-factor entry breakdown and plain-English reasons.</div>
-    </div>
-    <div class="card">
-      <h3>Composite Score Timeline &amp; Execution Markers</h3>
-      <img class="chart" src="{_b64_img(chart_paths['composite_score_and_trades'])}" alt="Composite Score and Trades" />
-    </div>
-  </section>
 
-  <section id="tab-factors" class="tab">
-    <div class="grid-2">{''.join(factor_cards)}</div>
-    <div class="card">
-      <h2>Ablation Study (Locked vs Equal-Weight vs Leave-One-Out vs Standalone)</h2>
-      <p class="muted">Positive delta means dropping/changing improved Sharpe; negative means the locked factor helped.</p>
-      <img class="chart" src="{_b64_img(chart_paths['factor_ablation'])}" alt="Factor Ablation" />
-      <div style="margin-top:12px;">{_table_html(ablation_df, highlight_first=True)}</div>
-    </div>
-    <div class="grid-2">
-      <div class="card">
-        <h3>Factor Correlation Matrix (Dev)</h3>
-        <img class="chart" src="{_b64_img(chart_paths['factor_correlation'])}" alt="Factor Correlation" />
+      <div class="split-main">
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Annual returns</h2>
+            <span class="card-meta">Net of 16 bps round-trip</span>
+          </div>
+          {annual_tbl}
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Latest session ({_esc(ls.get('date',''))})</h2>
+            <span class="status-text mono">{_esc(ls.get('action','STAY_OUT'))}</span>
+          </div>
+          <p class="card-note mono">Close {_fmt_money(float(ls.get('close',0)))} &middot; Score {float(ls.get('score',0)):+.3f} &middot; Stop {_fmt_money(float(ls.get('suggested_stop_price',0)))}</p>
+          {latest_rows_html}
+        </div>
       </div>
-      <div class="card">
-        <h3>Multi-Horizon Forward Rank IC (5D / 20D / 60D / 120D, Dev Only)</h3>
-        {_table_html(ic_df)}
-        <p class="muted" style="margin-top:10px;">Diagnostic only — never fed back into trading rules. Single-asset time-series IC highlights short-term V-bottom mean reversion in RSI vs trend persistence.</p>
-      </div>
-    </div>
-  </section>
 
-  <section id="tab-risk" class="tab">
-    <div class="grid-2">
       <div class="card">
-        <h3>Profit Targets vs Actuals (Full Span)</h3>
-        <table>
-          <thead><tr><th>Period</th><th>Target</th><th>Avg Actual</th><th>Hit Count</th><th>Hit Rate</th></tr></thead>
-          <tbody>
-            <tr><td>Daily</td><td>+{tf['daily']['target_pct']:.2f}%</td><td>{tf['daily']['avg_return_pct']:+.3f}%</td><td>{tf['daily']['hit_count']}/{tf['daily']['periods']}</td><td>{tf['daily']['hit_rate_pct']:.1f}%</td></tr>
-            <tr><td>Weekly</td><td>+{tf['weekly']['target_pct']:.2f}%</td><td>{tf['weekly']['avg_return_pct']:+.3f}%</td><td>{tf['weekly']['hit_count']}/{tf['weekly']['periods']}</td><td>{tf['weekly']['hit_rate_pct']:.1f}%</td></tr>
-            <tr><td>Monthly</td><td>+{tf['monthly']['target_pct']:.2f}%</td><td>{tf['monthly']['avg_return_pct']:+.3f}%</td><td>{tf['monthly']['hit_count']}/{tf['monthly']['periods']}</td><td>{tf['monthly']['hit_rate_pct']:.1f}%</td></tr>
-          </tbody>
-        </table>
-        <p class="muted" style="margin-top:10px;">Daily pauses: <b>{tf['limit_event_counts'].get('DAILY_LOSS_LIMIT',0)}</b> &middot; Monthly pauses: <b>{tf['limit_event_counts'].get('MONTHLY_LOSS_LIMIT',0)}</b> &middot; Circuit breaker: <b>{tf['limit_event_counts'].get('MAX_DRAWDOWN_CIRCUIT_BREAKER',0)}</b> &middot; Vol vetoes: <b>{fm.get('Vetoed Signals',0)}</b></p>
+        <div class="card-head">
+          <h2 class="card-title">Monthly returns heatmap</h2>
+          <span class="card-meta">Calendar month returns, 2020 to 2026</span>
+        </div>
+        {_chart_img('monthly_returns_heatmap', 'Monthly returns heatmap')}
       </div>
+
       <div class="card">
-        <h3>Institutional Risk &amp; Resampling Summary</h3>
-        <ul style="margin:6px 0; padding-left:18px; font-size:0.85rem;">
-          <li><b>Beta vs {_esc(sym)}:</b> <code>{rr.get('beta',0)}</code> | <b>Ulcer Index:</b> <code>{rr.get('ulcer_index',0)}</code> | <b>Max DD Duration:</b> <code>{rr.get('max_dd_duration_days',0)}d</code></li>
-          <li><b>Win / Loss Streaks:</b> Longest win <code>{rr.get('max_win_streak',0)}</code> | Longest loss <code>{rr.get('max_loss_streak',0)}</code></li>
-          <li><b>Block Bootstrap (2,000&times;, 20d):</b> Sharpe 95% CI <code>{bs.get('strategy_sharpe_ci95')}</code> vs B&amp;H <code>{bs.get('benchmark_sharpe_ci95')}</code></li>
-          <li><b>Prob. lower Max DD than B&amp;H:</b> <b>{bs.get('prob_lower_drawdown_than_bh_pct',0)}%</b> (median {bs.get('strategy_mdd_median_pct',0)}% vs {bs.get('benchmark_mdd_median_pct',0)}%)</li>
-          <li><b>Monte Carlo Reshuffle (2,000&times;):</b> Max DD median <code>{mc.get('max_dd_p50_pct',0):.2f}%</code>, 5th pct <code>{mc.get('max_dd_p5_worst_pct',0):.2f}%</code>, 95th pct <code>{mc.get('max_dd_p95_best_pct',0):.2f}%</code></li>
+        <div class="card-head">
+          <h2 class="card-title">Performance by market regime</h2>
+          <span class="card-meta">Causal SMA200 and trailing volatility split</span>
+        </div>
+        {regime_tbl}
+      </div>
+    </section>
+
+    <!-- TRADES -->
+    <section id="tab-trades" class="tab">
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Executed trade ledger</h2>
+          <button class="btn" onclick="exportCsv()">{ICONS['download']}<span>Export CSV</span></button>
+        </div>
+        <div class="controls">
+          <input id="tradeSearch" type="text" placeholder="Search trades" oninput="renderTrades()" />
+          <select id="exitFilter" onchange="renderTrades()">
+            <option value="ALL">All exits</option>
+            <option value="SIGNAL">Signal</option>
+            <option value="STOP_LOSS">Stop-loss</option>
+            <option value="TRAILING_STOP">Trailing stop</option>
+            <option value="CIRCUIT_BREAKER">Circuit breaker</option>
+          </select>
+          <select id="outcomeFilter" onchange="renderTrades()">
+            <option value="ALL">All outcomes</option>
+            <option value="WIN">Winners</option>
+            <option value="LOSS">Losers</option>
+          </select>
+          <span class="card-meta mono" id="tradeCount"></span>
+        </div>
+        <div class="tbl-scroll" style="max-height: 360px; overflow-y: auto;">
+          <table>
+            <thead><tr>
+              <th class="sortable num" onclick="sortTrades('trade_id')">#</th>
+              <th class="sortable" onclick="sortTrades('entry_date')">Entry</th>
+              <th class="sortable" onclick="sortTrades('exit_date')">Exit</th>
+              <th class="sortable num" onclick="sortTrades('shares')">Shares</th>
+              <th class="sortable num" onclick="sortTrades('entry_price')">Entry $</th>
+              <th class="sortable num" onclick="sortTrades('exit_price')">Exit $</th>
+              <th class="sortable num" onclick="sortTrades('position_pct')">Size</th>
+              <th class="sortable num" onclick="sortTrades('entry_score')">Score</th>
+              <th class="sortable num" onclick="sortTrades('pnl_pct')">P&amp;L %</th>
+              <th class="sortable num" onclick="sortTrades('pnl_dollars')">P&amp;L $</th>
+              <th class="sortable num" onclick="sortTrades('holding_days')">Days</th>
+              <th class="sortable" onclick="sortTrades('exit_type')">Exit</th>
+            </tr></thead>
+            <tbody id="tradeBody"></tbody>
+          </table>
+        </div>
+        <div id="tradeDetail" class="inspector muted">Select a trade row to view its weighted factor attribution. Use Up and Down arrow keys to step through trades.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Composite score and execution timeline</h2>
+          <span class="card-meta">Entry +{cfg['strategy']['entry_threshold']:.2f} &middot; Exit {cfg['strategy']['exit_threshold']:.2f}</span>
+        </div>
+        {_chart_img('composite_score_and_trades', 'Composite score and executions')}
+      </div>
+    </section>
+
+    <!-- FACTORS -->
+    <section id="tab-factors" class="tab">
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Factor specification</h2>
+          <span class="card-meta">Weights locked before holdout evaluation</span>
+        </div>
+        {factor_ledger_html}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Ablation study</h2>
+          <span class="card-meta">Negative delta means the locked factor helped</span>
+        </div>
+        {_chart_img('factor_ablation', 'Leave-one-out Sharpe ablation')}
+        <div style="margin-top: 16px;">{ablation_tbl}</div>
+      </div>
+
+      <div class="split-even">
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Factor correlation (dev)</h2>
+            <span class="card-meta">Pearson r</span>
+          </div>
+          {_chart_img('factor_correlation', 'Factor correlation matrix')}
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Multi-horizon rank IC (dev)</h2>
+            <span class="card-meta">Diagnostic only</span>
+          </div>
+          {ic_tbl}
+          <p class="card-note" style="margin: 12px 0 0;">Rank IC measures alignment between each factor and subsequent forward returns over 5, 20, 60, and 120 sessions. It is never fed back into trading rules.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- RISK -->
+    <section id="tab-risk" class="tab">
+      <div class="split-even">
+        <div class="card">
+          <h2 class="card-title" style="margin-bottom: 12px;">Targets vs actuals (full span)</h2>
+          <table>
+            <thead><tr><th>Period</th><th class="num">Target</th><th class="num">Avg actual</th><th class="num">Hits</th><th class="num">Hit rate</th></tr></thead>
+            <tbody>
+              <tr><td>Daily</td><td class="num">+{tf['daily']['target_pct']:.2f}%</td><td class="num">{tf['daily']['avg_return_pct']:+.3f}%</td><td class="num">{tf['daily']['hit_count']}/{tf['daily']['periods']}</td><td class="num">{tf['daily']['hit_rate_pct']:.1f}%</td></tr>
+              <tr><td>Weekly</td><td class="num">+{tf['weekly']['target_pct']:.2f}%</td><td class="num">{tf['weekly']['avg_return_pct']:+.3f}%</td><td class="num">{tf['weekly']['hit_count']}/{tf['weekly']['periods']}</td><td class="num">{tf['weekly']['hit_rate_pct']:.1f}%</td></tr>
+              <tr><td>Monthly</td><td class="num">+{tf['monthly']['target_pct']:.2f}%</td><td class="num">{tf['monthly']['avg_return_pct']:+.3f}%</td><td class="num">{tf['monthly']['hit_count']}/{tf['monthly']['periods']}</td><td class="num">{tf['monthly']['hit_rate_pct']:.1f}%</td></tr>
+            </tbody>
+          </table>
+          <p class="card-note" style="margin: 12px 0 0;">Daily loss pauses: {tf['limit_event_counts'].get('DAILY_LOSS_LIMIT',0)} &middot; Monthly pauses: {tf['limit_event_counts'].get('MONTHLY_LOSS_LIMIT',0)} &middot; Circuit breaker: {tf['limit_event_counts'].get('MAX_DRAWDOWN_CIRCUIT_BREAKER',0)} &middot; Vol vetoes: {fm.get('Vetoed Signals',0)}</p>
+        </div>
+        <div class="card">
+          <h2 class="card-title" style="margin-bottom: 8px;">Risk and resampling summary</h2>
+          <ul class="kv-list">
+            <li><span class="kv-k">Beta / Ulcer index / Max DD duration</span><span class="kv-v">{rr.get('beta',0)} / {rr.get('ulcer_index',0)} / {rr.get('max_dd_duration_days',0)}d</span></li>
+            <li><span class="kv-k">Monthly capture (up / down)</span><span class="kv-v">{rr.get('monthly_upside_capture_pct',0)}% / {rr.get('monthly_downside_capture_pct',0)}%</span></li>
+            <li><span class="kv-k">Longest streak (win / loss)</span><span class="kv-v">{rr.get('max_win_streak',0)} / {rr.get('max_loss_streak',0)} trades</span></li>
+            <li><span class="kv-k">Bootstrap lower-DD probability vs B&amp;H</span><span class="kv-v">{bs.get('prob_lower_drawdown_than_bh_pct',0)}%</span></li>
+            <li><span class="kv-k">Monte Carlo max DD (p50 / p5 worst)</span><span class="kv-v">{mc.get('max_dd_p50_pct',0):.2f}% / {mc.get('max_dd_p5_worst_pct',0):.2f}%</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Risk-layer ablation (full span)</h2>
+          <span class="card-meta">Measures protection added by stops, vetoes, and limits</span>
+        </div>
+        {risk_layer_tbl}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">External CBOE ^VIX cross-check</h2>
+          <span class="card-meta mono">r(VIX, RV20) = {vs.get('corr_vix_vs_rv20',0)} &middot; r(VIX, factor) = {vs.get('corr_vix_vs_vol_regime',0)}</span>
+        </div>
+        <p class="card-note">Average ^VIX on vetoed entry signals: {vs.get('avg_vix_when_vetoed',0)} vs {vs.get('avg_vix_otherwise',0)} otherwise ({vs.get('vix_gt_30_days',0)} days with VIX at or above 30).</p>
+        {_chart_img('vix_and_vol_regime', 'CBOE VIX vs causal volatility regime')}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Dev-only parameter plateau and exit forensics</h2>
+          <span class="card-meta">No holdout tuning</span>
+        </div>
+        {_chart_img('dev_sensitivity_and_exits', 'Dev Sharpe plateau and exit forensics')}
+        <div style="margin-top: 16px;">{exit_tbl}</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Rolling 1-year Sharpe ratio</h2>
+          <span class="card-meta">252-day trailing window</span>
+        </div>
+        {_chart_img('rolling_sharpe', 'Rolling 1-year Sharpe ratio')}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Regime comparison and Monte Carlo sequence risk</h2>
+          <span class="card-meta">2,000 trade-order permutations</span>
+        </div>
+        {_chart_img('regime_and_montecarlo', 'Regime breakdown and Monte Carlo')}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Stress test suite (dev window)</h2>
+          <span class="card-meta">Five invariant-preserving shock scenarios</span>
+        </div>
+        {stress_tbl}
+      </div>
+    </section>
+
+    <!-- ROBUSTNESS -->
+    <section id="tab-robust" class="tab">
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Transaction cost sensitivity</h2>
+          <span class="card-meta">Full span 2020 to 2026</span>
+        </div>
+        {cost_tbl}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Untuned cross-instrument check</h2>
+          <span class="card-meta">Same locked SPY weights, zero retuning</span>
+        </div>
+        {cross_tbl}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 class="card-title">Idle cash yield context</h2>
+          <span class="card-meta">Reference only; core baseline uses 0%</span>
+        </div>
+        <ul class="kv-list">
+          <li><span class="kv-k">Average idle cash balance</span><span class="kv-v">{cy.get('avg_idle_cash_pct',0):.1f}%</span></li>
+          <li><span class="kv-k">Core baseline (0% idle cash)</span><span class="kv-v">{cy.get('core_0pct_return_pct',0):+.2f}%</span></li>
+          <li><span class="kv-k">With {cy.get('annual_yield_pct',4.0):.1f}% annualized T-bill sweep</span><span class="kv-v">{cy.get('with_tbill_sweep_return_pct',0):+.2f}% (Sharpe {cy.get('with_tbill_sweep_sharpe',0):.3f})</span></li>
         </ul>
       </div>
-    </div>
-    {vix_card}
-    {sens_card}
-    <div class="card">
-      <h3>Regime Breakdown &amp; Monte Carlo Sequence Risk</h3>
-      <img class="chart" src="{_b64_img(chart_paths['regime_and_montecarlo'])}" alt="Regime and Monte Carlo" />
-    </div>
-    <div class="card">
-      <h3>Market Stress Test Suite (Dev Window)</h3>
-      {_table_html(stress_df, highlight_first=True)}
-    </div>
-  </section>
+    </section>
 
-  <section id="tab-robust" class="tab">
-    <div class="card">
-      <h2>Transaction Cost Sensitivity (Full Span)</h2>
-      {_table_html(cost_df)}
-    </div>
-    <div class="card">
-      <h2>Untuned Cross-Instrument Generalization (Same Locked SPY Weights)</h2>
-      <p class="muted">Tests the exact locked SPY parameters without any re-tuning on Nasdaq-100 (QQQ) and Russell 2000 (IWM).</p>
-      {_table_html(cross_df, highlight_first=True)}
-    </div>
-    <div class="card">
-      <h3>Idle Cash Yield Reference Check (Core Uses 0%)</h3>
-      <p class="muted">Average idle cash balance: <b>{cy.get('avg_idle_cash_pct',0):.1f}%</b>. Reported core metrics assume <b>0%</b> interest on cash; for context only:</p>
-      <ul style="font-size:0.88rem;">
-        <li>Core baseline (0% idle cash): <b>{cy.get('core_0pct_return_pct',0):+.2f}%</b></li>
-        <li>With {cy.get('annual_yield_pct',4.0):.1f}% annualized T-bill sweep on idle cash: <b>{cy.get('with_tbill_sweep_return_pct',0):+.2f}%</b> (Sharpe <b>{cy.get('with_tbill_sweep_sharpe',0):.3f}</b>)</li>
-      </ul>
-    </div>
-  </section>
-</main>
-<footer>Factor5 Trading Decision System &middot; Historical simulation only &middot; No real money &middot; Generated offline</footer>
+    <footer>
+      <span>Factor5 &middot; Historical simulation only, no real money</span>
+      <span class="mono">Generated offline from bundled CSV data</span>
+    </footer>
+  </main>
+</div>
+
 <script>
 const TRADES = {trades_json};
 const FLABELS = {factor_labels_json};
 const FWEIGHTS = {weights_json};
+const CHARTS = {charts_json};
+const PAGE_TITLES = {{
+  overview: 'Overview',
+  trades: 'Trade ledger',
+  factors: 'Factors and IC',
+  risk: 'Risk and stress',
+  robust: 'Costs and checks'
+}};
+const TAB_ORDER = ['overview', 'trades', 'factors', 'risk', 'robust'];
 let SORT_KEY = 'trade_id';
 let SORT_ASC = true;
 let SELECTED_ID = TRADES.length ? TRADES[0].trade_id : null;
@@ -430,18 +1099,37 @@ function esc(s) {{
   return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }}
 
+function fmtMoney(v, signed = false) {{
+  const n = Number(v);
+  const abs = Math.abs(n).toLocaleString('en-US', {{ minimumFractionDigits: 2, maximumFractionDigits: 2 }});
+  if (n < 0) return `-$${{abs}}`;
+  if (signed && n > 0) return `+$${{abs}}`;
+  return `$${{abs}}`;
+}}
+
+function applyChartTheme(theme) {{
+  const suite = CHARTS[theme] || CHARTS.dark;
+  document.querySelectorAll('img[data-chart]').forEach(img => {{
+    const key = img.getAttribute('data-chart');
+    if (suite[key]) img.src = suite[key];
+  }});
+}}
+
 function toggleTheme() {{
   const root = document.documentElement;
   const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
   root.setAttribute('data-theme', next);
-  document.getElementById('themeBtn').textContent = next === 'dark' ? 'Light Mode' : 'Dark Mode';
+  document.getElementById('themeTxt').textContent = next === 'dark' ? 'Light theme' : 'Dark theme';
+  applyChartTheme(next);
 }}
 
 function openTab(name, btn) {{
   document.querySelectorAll('section.tab').forEach(el => el.classList.remove('active'));
-  document.querySelectorAll('nav button').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(el => el.classList.remove('active'));
   document.getElementById('tab-' + name).classList.add('active');
-  if (btn) btn.classList.add('active');
+  const targetBtn = btn || document.querySelector(`.nav-btn[data-tab="${{name}}"]`);
+  if (targetBtn) targetBtn.classList.add('active');
+  document.getElementById('pageTitle').textContent = PAGE_TITLES[name] || name;
   window.scrollTo({{ top: 0, behavior: 'instant' }});
 }}
 
@@ -449,6 +1137,14 @@ function sortTrades(key) {{
   if (SORT_KEY === key) SORT_ASC = !SORT_ASC;
   else {{ SORT_KEY = key; SORT_ASC = true; }}
   renderTrades();
+}}
+
+function exitLabel(code) {{
+  if (code === 'STOP_LOSS') return 'Stop-loss';
+  if (code === 'TRAILING_STOP') return 'Trailing stop';
+  if (code === 'CIRCUIT_BREAKER') return 'Circuit breaker';
+  if (code === 'SIGNAL') return 'Signal';
+  return code;
 }}
 
 function renderTrades() {{
@@ -470,22 +1166,21 @@ function renderTrades() {{
     return SORT_ASC ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
   }});
   LAST_FILTERED = rows;
-  document.getElementById('tradeCount').textContent = `Showing ${{rows.length}} / ${{TRADES.length}} trades`;
-  const tbody = document.getElementById('tradeBody');
-  tbody.innerHTML = rows.map(t => `
+  document.getElementById('tradeCount').textContent = `${{rows.length}} of ${{TRADES.length}} trades`;
+  document.getElementById('tradeBody').innerHTML = rows.map(t => `
     <tr class="clickable ${{t.trade_id === SELECTED_ID ? 'selected' : ''}}" onclick="showTrade(${{t.trade_id}})">
-      <td>${{t.trade_id}}</td>
-      <td>${{esc(t.entry_date)}}</td>
-      <td>${{esc(t.exit_date)}}</td>
-      <td>${{t.shares}}</td>
-      <td>$${{Number(t.entry_price).toFixed(2)}}</td>
-      <td>$${{Number(t.exit_price).toFixed(2)}}</td>
-      <td>${{Number(t.position_pct).toFixed(0)}}%</td>
-      <td>${{Number(t.entry_score).toFixed(3)}}</td>
-      <td class="${{t.pnl_pct >= 0 ? 'pos' : 'neg'}}">${{t.pnl_pct >= 0 ? '+' : ''}}${{Number(t.pnl_pct).toFixed(2)}}%</td>
-      <td class="${{t.pnl_dollars >= 0 ? 'pos' : 'neg'}}">${{t.pnl_dollars >= 0 ? '+' : ''}}$${{Number(t.pnl_dollars).toFixed(2)}}</td>
-      <td>${{t.holding_days}}</td>
-      <td>${{esc(t.exit_type)}}</td>
+      <td class="num mono">${{t.trade_id}}</td>
+      <td class="mono">${{esc(t.entry_date)}}</td>
+      <td class="mono">${{esc(t.exit_date)}}</td>
+      <td class="num mono">${{t.shares}}</td>
+      <td class="num mono">${{fmtMoney(t.entry_price)}}</td>
+      <td class="num mono">${{fmtMoney(t.exit_price)}}</td>
+      <td class="num mono">${{Number(t.position_pct).toFixed(0)}}%</td>
+      <td class="num mono">${{Number(t.entry_score).toFixed(3)}}</td>
+      <td class="num mono ${{t.pnl_pct >= 0 ? 'pos' : 'neg'}}">${{t.pnl_pct >= 0 ? '+' : ''}}${{Number(t.pnl_pct).toFixed(2)}}%</td>
+      <td class="num mono ${{t.pnl_dollars >= 0 ? 'pos' : 'neg'}}">${{fmtMoney(t.pnl_dollars, true)}}</td>
+      <td class="num mono">${{t.holding_days}}</td>
+      <td>${{esc(exitLabel(t.exit_type))}}</td>
     </tr>`).join('');
 }}
 
@@ -497,23 +1192,26 @@ function showTrade(id) {{
   const bars = Object.keys(FLABELS).map(k => {{
     const raw = Number(t['entry_' + k] ?? 0);
     const contrib = Number(t['contrib_' + k] ?? 0);
-    const pct = Math.min(Math.abs(contrib) / 0.25, 1) * 100;
+    const half = Math.min(Math.abs(contrib) / 0.25, 1) * 50;
+    const fill = contrib >= 0
+      ? `<div class="g-fill pos" style="left:50%; width:${{half}}%"></div>`
+      : `<div class="g-fill neg" style="left:${{50 - half}}%; width:${{half}}%"></div>`;
     const cls = contrib >= 0 ? 'pos' : 'neg';
-    return `<div class="bar-row">
-      <span>${{esc(FLABELS[k])}} (w=${{Number(FWEIGHTS[k]).toFixed(2)}})</span>
-      <span style="text-align:right;">raw ${{raw >= 0 ? '+' : ''}}${{raw.toFixed(2)}}</span>
-      <div class="bar-track"><div class="bar-fill ${{cls}}" style="width:${{pct}}%"></div></div>
-      <span class="${{cls}}" style="text-align:right;">${{contrib >= 0 ? '+' : ''}}${{contrib.toFixed(3)}}</span>
+    return `<div class="gauge-row">
+      <span class="g-name">${{esc(FLABELS[k])}} <span class="muted mono">(${{Number(FWEIGHTS[k]).toFixed(2)}})</span></span>
+      <span class="g-raw mono">${{raw >= 0 ? '+' : ''}}${{raw.toFixed(2)}}</span>
+      <div class="g-track"><div class="g-zero"></div>${{fill}}</div>
+      <span class="g-val mono ${{cls}}">${{contrib >= 0 ? '+' : ''}}${{contrib.toFixed(3)}}</span>
     </div>`;
   }}).join('');
   document.getElementById('tradeDetail').innerHTML = `
-    <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-      <strong>Trade #${{t.trade_id}}: ${{esc(t.entry_date)}} &rarr; ${{esc(t.exit_date)}} (${{t.holding_days}} days)</strong>
-      <span class="${{t.pnl_pct >= 0 ? 'pos' : 'neg'}}">P&amp;L: ${{t.pnl_pct >= 0 ? '+' : ''}}${{Number(t.pnl_pct).toFixed(2)}}% (${{t.pnl_dollars >= 0 ? '+' : ''}}$${{Number(t.pnl_dollars).toFixed(2)}}) | Commissions: $${{Number(t.commission_paid).toFixed(2)}}</span>
+    <div class="inspector-head">
+      <span style="font-weight:500;">Trade #${{t.trade_id}} &middot; <span class="mono">${{esc(t.entry_date)}}</span> to <span class="mono">${{esc(t.exit_date)}}</span> (${{t.holding_days}} days)</span>
+      <span class="mono ${{t.pnl_pct >= 0 ? 'pos' : 'neg'}}">${{t.pnl_pct >= 0 ? '+' : ''}}${{Number(t.pnl_pct).toFixed(2)}}% (${{fmtMoney(t.pnl_dollars, true)}}) &middot; Fees ${{fmtMoney(t.commission_paid)}}</span>
     </div>
     ${{bars}}
-    <p style="margin:10px 0 4px; font-size:0.82rem;"><b>Entry WHY:</b> ${{esc(t.entry_reason)}}</p>
-    <p style="margin:0; font-size:0.82rem;"><b>Exit WHY (${{esc(t.exit_type)}}):</b> ${{esc(t.exit_reason)}}</p>
+    <p class="inspector-meta"><b>Entry:</b> ${{esc(t.entry_reason)}}</p>
+    <p class="inspector-meta" style="margin-top:6px;"><b>Exit (${{esc(exitLabel(t.exit_type))}}):</b> ${{esc(t.exit_reason)}}</p>
   `;
 }}
 
@@ -524,9 +1222,28 @@ function exportCsv() {{
   const blob = new Blob([lines.join('\\n')], {{ type: 'text/csv' }});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'factor5_filtered_trades.csv';
+  a.download = 'factor5_trades.csv';
   a.click();
 }}
+
+document.addEventListener('keydown', e => {{
+  const tag = (document.activeElement?.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+  if (e.key >= '1' && e.key <= '5') {{
+    openTab(TAB_ORDER[Number(e.key) - 1]);
+  }} else if (e.key === 't' || e.key === 'T') {{
+    toggleTheme();
+  }} else if (e.key === '/') {{
+    e.preventDefault();
+    openTab('trades');
+    setTimeout(() => document.getElementById('tradeSearch').focus(), 20);
+  }} else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && document.getElementById('tab-trades').classList.contains('active') && LAST_FILTERED.length) {{
+    e.preventDefault();
+    const idx = Math.max(0, LAST_FILTERED.findIndex(x => x.trade_id === SELECTED_ID));
+    const nextIdx = e.key === 'ArrowDown' ? Math.min(LAST_FILTERED.length - 1, idx + 1) : Math.max(0, idx - 1);
+    showTrade(LAST_FILTERED[nextIdx].trade_id);
+  }}
+}});
 
 renderTrades();
 if (TRADES.length) showTrade(TRADES[0].trade_id);

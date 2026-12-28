@@ -52,6 +52,7 @@ python -m factor5 run --weights trend_regime=0.35,pullback_rsi=0.20,volatility_r
 
 - **Benchmark-relative risk:** Beta **`0.117`**, Ann. Vol **`5.34%`** vs `20.19%` B&H, Monthly Capture **`20.9%` up / `24.9%` down**, **`98.9%`** block-bootstrap probability of lower Max DD than `SPY` B&H, **`0.0%` exposure** across all 278 `Bear / Crisis` days.
 - **Exit-type asymmetry:** `STOP_LOSS` avg **`-2.68%`** (`8.7d`, `n=16`) vs `SIGNAL` **`+2.68%`** (`46.4d`, `n=8`) vs `TRAILING_STOP` **`+4.83%`** (`84.1d`, `n=10`).
+- **Risk-layer ablation discovery:** Same 5-factor signals at 95% fixed size with **no tight `-2.5%` stop** returned **`+84.96%`**, **Sharpe `0.948`** (vs `0.687` B&H), **Max DD `-14.07%`** (vs `-34.10%` B&H), **`83.3%` win rate** (12 trades) — proving the tight fixed stop caused whipsaw while the underlying signals + `volatility_regime` veto genuinely added alpha. Core report keeps locked `-2.5%` untouched.
 - **Bonus `HYG/IEF` credit factor:** Virtually orthogonal (`r = 0.00` vs Trend, `+0.04` vs Vol); dropping it crashed Unseen Holdout Sharpe **`0.570 → 0.112`**.
 - **External `^VIX` cross-check:** `r = +0.803` (20D realized vol vs `^VIX`), `r = -0.490` (`volatility_regime` vs `^VIX`).
 - **Untuned cross-instrument check:** **`QQQ`** `+41.76%` (`0.715` Sharpe, `-9.03%` DD vs `-35.62%` B&H); **`IWM`** `+7.18%` (`-12.12%` DD vs `-41.07%` B&H).

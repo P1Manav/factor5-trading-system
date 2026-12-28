@@ -15,6 +15,7 @@ from factor5.analytics import (
     compute_vix_validation,
     run_dev_parameter_grid,
     run_monte_carlo_trades,
+    run_risk_layer_ablation,
 )
 from factor5.cli import main as cli_main
 from factor5.config import apply_overrides, load_config
@@ -290,13 +291,20 @@ def test_cost_monotonicity_and_diagnostics_on_real_data():
     assert vix_summary["corr_vix_vs_vol_regime"] < -0.3  # higher VIX -> lower vol_regime score
 
 
-def test_dev_parameter_grid_shape():
+def test_dev_parameter_grid_and_risk_layer():
     cfg = load_config(ROOT / "config/strategy.yaml")
     asset, aux = load_aligned_data(cfg, root_dir=ROOT)
     factors = compute_factors(asset, aux, cfg["factors"]["params"])
     grid = run_dev_parameter_grid(cfg, asset, factors)
     assert len(grid) == 25
     assert {"entry_threshold", "stop_loss_pct", "dev_sharpe"}.issubset(grid.columns)
+
+    rl = run_risk_layer_ablation(cfg, asset, factors)
+    assert len(rl) == 5
+    # Risk-controlled config should have strictly lower max drawdown magnitude than unrisked 95% fixed
+    full_dd = float(rl.iloc[0]["max_dd_pct"])
+    unrisked_dd = float(rl.iloc[-1]["max_dd_pct"])
+    assert full_dd > unrisked_dd  # less negative = smaller drawdown
 
 
 def test_cli_explain_and_signal_run_cleanly(capsys):

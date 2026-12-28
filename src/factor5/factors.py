@@ -20,36 +20,36 @@ FACTOR_NAMES = (
 
 FACTOR_METADATA: Dict[str, Dict[str, str]] = {
     "trend_regime": {
-        "label": "Trend Regime",
+        "label": "Trend regime",
         "short": "Trend",
         "formula": "0.40*tanh((SMA50/SMA200-1)/0.05) + 0.35*tanh((C/SMA200-1)/0.07) + 0.25*tanh(slope20(SMA50)/0.03)",
         "rationale": "Identifies structural bull/bear regimes so capital rides persistence and avoids falling knives.",
         "is_bonus": "No",
     },
     "pullback_rsi": {
-        "label": "Pullback Timing (RSI-14)",
+        "label": "Pullback timing (RSI-14)",
         "short": "Pullback RSI",
         "formula": "clip((50 - WilderRSI(14)) / 25, -1, 1)",
         "rationale": "Contrarian timing oscillator that favors orderly pullbacks over stretched overbought spikes.",
         "is_bonus": "No",
     },
     "volatility_regime": {
-        "label": "Volatility Regime",
-        "short": "Vol Regime",
+        "label": "Volatility regime",
+        "short": "Vol regime",
         "formula": "clip(1 - 2 * causal_pct_rank_252(RV20), -1, 1)",
         "rationale": "Down-weights chaotic high-volatility environments where whipsaws and left-tail crashes cluster.",
         "is_bonus": "No",
     },
     "volume_conviction": {
-        "label": "Volume Conviction",
-        "short": "Volume Flow",
+        "label": "Volume conviction",
+        "short": "Volume flow",
         "formula": "tanh(sum20(sign(ret) * C * V) / sum20(C * V) / 0.25)",
         "rationale": "Tests whether advancing sessions draw heavier dollar-volume participation than declining ones.",
         "is_bonus": "No",
     },
     "credit_stress_spread": {
-        "label": "Credit Risk Appetite (HYG/IEF) [BONUS]",
-        "short": "Credit HYG/IEF*",
+        "label": "Credit risk appetite (HYG/IEF)",
+        "short": "Credit HYG/IEF",
         "formula": "tanh(zscore126(log_roc20(HYG / IEF)) / 1.5)",
         "rationale": (
             "Cross-asset factor sourced from bond markets: high-yield corporate credit (HYG) vs 7-10Y US Treasuries (IEF). "

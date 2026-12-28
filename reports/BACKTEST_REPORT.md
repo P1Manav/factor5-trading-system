@@ -123,7 +123,17 @@
 
 ![Regime and Monte Carlo](charts/regime_and_montecarlo.png)
 
-## 8. Market Stress Tests (Dev Window)
+## 8. Risk-Layer Ablation & Market Stress Tests
+
+| configuration | return_pct | sharpe | max_dd_pct | ann_vol_pct | win_rate_pct | trades |
+| --- | --- | --- | --- | --- | --- | --- |
+| Full Risk Layer (Locked) | 14.77 | 0.398 | -11.45 | 5.34 | 52.90 | 34 |
+| No Volatility Veto | 13.17 | 0.359 | -11.32 | 5.35 | 51.40 | 35 |
+| No Hard Stop (25% wide) | 14.66 | 0.912 | -3.30 | 2.18 | 83.30 | 12 |
+| No Loss Pauses / Breaker | 14.77 | 0.398 | -11.45 | 5.34 | 52.90 | 34 |
+| Unrisked Signals (95% Fixed, No Stops) | 84.96 | 0.948 | -14.07 | 9.83 | 83.30 | 12 |
+
+![Rolling Sharpe](charts/rolling_sharpe.png)
 
 | scenario | description | total_return_pct | sharpe | max_dd_pct | win_rate_pct | circuit_breaker | trades |
 | --- | --- | --- | --- | --- | --- | --- | --- |
