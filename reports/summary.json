@@ -1,0 +1,228 @@
+{
+  "product": {
+    "symbol": "SPY",
+    "market": "US Equities (NYSE Arca)",
+    "credit_risk_symbol": "HYG",
+    "treasury_symbol": "IEF",
+    "data_dir": "data",
+    "robustness_symbols": [
+      "QQQ",
+      "IWM"
+    ]
+  },
+  "splits": {
+    "dev_start": "2020-01-01",
+    "dev_end": "2024-12-31",
+    "holdout_start": "2025-01-01",
+    "holdout_end": "2026-12-24"
+  },
+  "dev_metrics": {
+    "Total Return (%)": 9.1774,
+    "Annualized Return (%)": 1.7744,
+    "Annualized Volatility (%)": 5.5982,
+    "Sharpe Ratio": 0.3425,
+    "Sortino Ratio": 0.331,
+    "Calmar Ratio": 0.155,
+    "Max Drawdown (%)": -11.447,
+    "VaR 95% (%)": -0.6397,
+    "Expected Shortfall 95% (%)": -0.975,
+    "Expected Shortfall 99% (%)": -1.5041,
+    "Total Trades": 27.0,
+    "Final Portfolio ($)": 109177.41,
+    "Win Rate (%)": 48.15,
+    "Profit Factor": 1.423,
+    "Avg Win (%)": 4.137,
+    "Avg Loss (%)": -2.689,
+    "Payoff Ratio": 1.538,
+    "Expectancy (%)": 0.597,
+    "Best Trade (%)": 8.823,
+    "Worst Trade (%)": -3.462,
+    "Avg Holding Days": 35.3,
+    "Time in Market (%)": 52.54,
+    "Total Commissions ($)": 1578.47,
+    "Vetoed Signals": 43,
+    "Circuit Breaker Triggered": false,
+    "Circuit Breaker Date": ""
+  },
+  "dev_benchmark": {
+    "Total Return (%)": 81.0013,
+    "Annualized Return (%)": 12.6207,
+    "Annualized Volatility (%)": 21.0707,
+    "Sharpe Ratio": 0.6674,
+    "Sortino Ratio": 0.8174,
+    "Calmar Ratio": 0.3701,
+    "Max Drawdown (%)": -34.1047,
+    "VaR 95% (%)": -1.9253,
+    "Expected Shortfall 95% (%)": -3.204,
+    "Expected Shortfall 99% (%)": -5.6734,
+    "Total Trades": 1.0,
+    "Final Portfolio ($)": 181001.27
+  },
+  "holdout_metrics": {
+    "Total Return (%)": 5.0774,
+    "Annualized Return (%)": 2.543,
+    "Annualized Volatility (%)": 4.6039,
+    "Sharpe Ratio": 0.5696,
+    "Sortino Ratio": 0.5786,
+    "Calmar Ratio": 0.69,
+    "Max Drawdown (%)": -3.6856,
+    "VaR 95% (%)": -0.5723,
+    "Expected Shortfall 95% (%)": -0.7822,
+    "Expected Shortfall 99% (%)": -1.2003,
+    "Total Trades": 7.0,
+    "Final Portfolio ($)": 105077.36,
+    "Win Rate (%)": 71.43,
+    "Profit Factor": 2.584,
+    "Avg Win (%)": 3.196,
+    "Avg Loss (%)": -2.627,
+    "Payoff Ratio": 1.217,
+    "Expectancy (%)": 1.532,
+    "Best Trade (%)": 7.271,
+    "Worst Trade (%)": -2.627,
+    "Avg Holding Days": 56.9,
+    "Time in Market (%)": 55.13,
+    "Total Commissions ($)": 388.81,
+    "Vetoed Signals": 4,
+    "Circuit Breaker Triggered": false,
+    "Circuit Breaker Date": ""
+  },
+  "holdout_benchmark": {
+    "Total Return (%)": 25.4922,
+    "Annualized Return (%)": 12.2026,
+    "Annualized Volatility (%)": 17.8115,
+    "Sharpe Ratio": 0.7615,
+    "Sortino Ratio": 1.0135,
+    "Calmar Ratio": 0.6423,
+    "Max Drawdown (%)": -18.9989,
+    "VaR 95% (%)": -1.6069,
+    "Expected Shortfall 95% (%)": -2.5523,
+    "Expected Shortfall 99% (%)": -4.6428,
+    "Total Trades": 1.0,
+    "Final Portfolio ($)": 125492.16
+  },
+  "full_metrics": {
+    "Total Return (%)": 14.7743,
+    "Annualized Return (%)": 1.9983,
+    "Annualized Volatility (%)": 5.3367,
+    "Sharpe Ratio": 0.3977,
+    "Sortino Ratio": 0.3868,
+    "Calmar Ratio": 0.1746,
+    "Max Drawdown (%)": -11.447,
+    "VaR 95% (%)": -0.5922,
+    "Expected Shortfall 95% (%)": -0.9224,
+    "Expected Shortfall 99% (%)": -1.4301,
+    "Total Trades": 34.0,
+    "Final Portfolio ($)": 114774.33,
+    "Win Rate (%)": 52.94,
+    "Profit Factor": 1.587,
+    "Avg Win (%)": 3.876,
+    "Avg Loss (%)": -2.682,
+    "Payoff Ratio": 1.445,
+    "Expectancy (%)": 0.79,
+    "Best Trade (%)": 8.823,
+    "Worst Trade (%)": -3.462,
+    "Avg Holding Days": 39.7,
+    "Time in Market (%)": 53.28,
+    "Total Commissions ($)": 2003.98,
+    "Vetoed Signals": 47,
+    "Circuit Breaker Triggered": false,
+    "Circuit Breaker Date": ""
+  },
+  "full_benchmark": {
+    "Total Return (%)": 128.608,
+    "Annualized Return (%)": 12.6061,
+    "Annualized Volatility (%)": 20.1915,
+    "Sharpe Ratio": 0.6873,
+    "Sortino Ratio": 0.8549,
+    "Calmar Ratio": 0.3696,
+    "Max Drawdown (%)": -34.1047,
+    "VaR 95% (%)": -1.7732,
+    "Expected Shortfall 95% (%)": -3.0306,
+    "Expected Shortfall 99% (%)": -5.3871,
+    "Total Trades": 1.0,
+    "Final Portfolio ($)": 228607.98
+  },
+  "targets_full": {
+    "daily": {
+      "periods": 1754,
+      "hit_count": 200,
+      "hit_rate_pct": 11.4,
+      "avg_return_pct": 0.0084,
+      "target_pct": 0.35
+    },
+    "weekly": {
+      "periods": 364,
+      "hit_count": 31,
+      "hit_rate_pct": 8.52,
+      "avg_return_pct": 0.0399,
+      "target_pct": 1.0
+    },
+    "monthly": {
+      "periods": 83,
+      "hit_count": 8,
+      "hit_rate_pct": 9.64,
+      "avg_return_pct": 0.1785,
+      "target_pct": 2.5
+    },
+    "limit_event_counts": {
+      "DAILY_LOSS_LIMIT": 5,
+      "MONTHLY_LOSS_LIMIT": 1
+    }
+  },
+  "targets_holdout": {
+    "daily": {
+      "periods": 496,
+      "hit_count": 47,
+      "hit_rate_pct": 9.48,
+      "avg_return_pct": 0.0104,
+      "target_pct": 0.35
+    },
+    "weekly": {
+      "periods": 103,
+      "hit_count": 5,
+      "hit_rate_pct": 4.85,
+      "avg_return_pct": 0.0497,
+      "target_pct": 1.0
+    },
+    "monthly": {
+      "periods": 23,
+      "hit_count": 1,
+      "hit_rate_pct": 4.35,
+      "avg_return_pct": 0.2372,
+      "target_pct": 2.5
+    },
+    "limit_event_counts": {}
+  },
+  "block_bootstrap": {
+    "iterations": 2000,
+    "block_size_days": 20,
+    "strategy_sharpe_ci95": [
+      -0.358,
+      1.097
+    ],
+    "benchmark_sharpe_ci95": [
+      -0.024,
+      1.436
+    ],
+    "prob_lower_drawdown_than_bh_pct": 98.9,
+    "strategy_mdd_median_pct": -11.29,
+    "benchmark_mdd_median_pct": -31.43
+  },
+  "monte_carlo": {
+    "iterations": 2000,
+    "terminal_equity_p5": 114797.84,
+    "terminal_equity_p50": 114797.84,
+    "terminal_equity_p95": 114797.84,
+    "max_dd_p5_worst_pct": -11.0,
+    "max_dd_p50_pct": -7.05,
+    "max_dd_p95_best_pct": -4.57
+  },
+  "cash_yield_comparison": {
+    "annual_yield_pct": 4.0,
+    "core_0pct_return_pct": 14.77,
+    "with_tbill_sweep_return_pct": 38.79,
+    "with_tbill_sweep_sharpe": 0.91,
+    "avg_idle_cash_pct": 69.6
+  },
+  "open_position_full": null
+}

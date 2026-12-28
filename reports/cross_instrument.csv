@@ -1,0 +1,4 @@
+symbol,role,return_pct,bh_return_pct,sharpe,bh_sharpe,max_dd_pct,bh_max_dd_pct,win_rate_pct,trades
+SPY,Primary,14.77,128.61,0.398,0.687,-11.45,-34.1,52.9,34
+QQQ,Untuned Check,41.76,217.3,0.715,0.78,-9.03,-35.62,42.5,47
+IWM,Untuned Check,7.18,60.64,0.29,0.398,-12.12,-41.07,30.8,13

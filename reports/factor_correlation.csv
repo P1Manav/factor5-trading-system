@@ -1,0 +1,6 @@
+,trend_regime,pullback_rsi,volatility_regime,volume_conviction,credit_stress_spread
+trend_regime,1.0,-0.415,0.507,0.369,-0.003
+pullback_rsi,-0.415,1.0,-0.454,-0.763,-0.166
+volatility_regime,0.507,-0.454,1.0,0.383,0.04
+volume_conviction,0.369,-0.763,0.383,1.0,0.151
+credit_stress_spread,-0.003,-0.166,0.04,0.151,1.0

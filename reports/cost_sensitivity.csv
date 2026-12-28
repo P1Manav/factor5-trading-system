@@ -1,0 +1,6 @@
+cost_multiplier,commission_pct_side,slippage_bps_side,round_trip_bps,total_return_pct,sharpe,max_dd_pct,commissions_usd,trades
+0x,0.0,0.0,0.0,18.02,0.475,-10.97,0.0,34
+0.5x,0.025,1.5,8.0,16.35,0.436,-11.2,1008.76,34
+1x,0.05,3.0,16.0,14.77,0.398,-11.45,2003.98,34
+2x,0.1,6.0,32.0,11.58,0.32,-11.91,3948.79,34
+4x,0.2,12.0,64.0,-5.91,-0.204,-12.21,4081.55,18

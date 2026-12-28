@@ -1,0 +1,79 @@
+# Factor5 Trading Decision System — Locked Pre-Holdout Configuration
+# Primary Product: US Equities ETF (SPY) | Market: NYSE Arca
+# Bonus Cross-Asset Signal: HYG (High-Yield Credit ETF) / IEF (7-10Y US Treasury ETF)
+# Data Span: 2019-01-02 -> 2026-12-24 (~8 years, 2,007 daily bars)
+
+product:
+  symbol: SPY
+  market: "US Equities (NYSE Arca)"
+  credit_risk_symbol: HYG
+  treasury_symbol: IEF
+  data_dir: "data"
+  robustness_symbols:
+    - QQQ
+    - IWM
+
+splits:
+  # 2019 is used strictly for indicator warmup (no trades counted).
+  dev_start: "2020-01-01"
+  dev_end: "2024-12-31"
+  # Strictly unseen holdout (~2 full years). Weights MUST NOT be tuned here.
+  holdout_start: "2025-01-01"
+  holdout_end: "2026-12-24"
+
+# Factor weights locked from economic intuition prior to holdout evaluation.
+# Sum = 1.00. Leave-one-out ablation renormalizes remaining 4 weights automatically.
+factors:
+  weights:
+    trend_regime: 0.25         # Structural dual-MA trend spread & slope
+    pullback_rsi: 0.15         # Contrarian Wilder RSI-14 entry/exit timing
+    volatility_regime: 0.20    # 20D realized volatility percentile vs trailing 1Y
+    volume_conviction: 0.15    # 20D signed dollar-volume imbalance
+    credit_stress_spread: 0.25 # BONUS: Cross-asset HYG/IEF credit risk appetite z-score
+  params:
+    sma_fast: 50
+    sma_slow: 200
+    sma_slope_window: 20
+    rsi_period: 14
+    vol_window: 20
+    vol_lookback: 252
+    volume_window: 20
+    credit_roc_window: 20
+    credit_zscore_window: 126
+
+strategy:
+  initial_capital: 100000.0
+  # Composite score in [-1, +1]
+  entry_threshold: 0.18
+  exit_threshold: -0.10
+  # Hard volatility panic veto blocks new entries in extreme tail-risk regimes
+  vol_veto_threshold: -0.70
+  # Position sizing: risk-based fractional sizing (long-only, cash-secured)
+  risk_per_trade_pct: 1.5       # Risk 1.5% of equity per trade to the hard stop-loss
+  max_position_pct: 95.0        # Retain >=5% cash reserve
+  min_position_pct: 20.0        # Avoid dust positions
+  # Exit & profit-lock rules
+  stop_loss_pct: 2.5            # Hard max loss per trade (Open gap & intraday Low checked)
+  trailing_activation_pct: 6.0  # Activate trailing stop after +6.0% unrealized gain (at Close)
+  trailing_stop_pct: 3.5        # Trail 3.5% below highest closing price since entry
+  stop_cooldown_days: 2         # Trading-day cooldown after a stop-loss exit
+
+costs:
+  commission_pct: 0.05          # 5 bps per side (brokerage/fee proxy)
+  slippage_bps: 3.0             # 3 bps market impact per side (~16 bps round-trip)
+
+targets_and_limits:
+  # Profit targets (tracked honestly; never forces reckless trades)
+  daily_profit_target_pct: 0.35
+  weekly_profit_target_pct: 1.00
+  monthly_profit_target_pct: 2.50
+  # Hard risk limits enforced during simulation
+  daily_loss_limit_pct: 1.50     # Pause new entries next session if daily equity drops >= 1.5%
+  monthly_loss_limit_pct: 5.00   # Pause new entries rest of calendar month if MTD drops >= 5.0%
+  max_overall_drawdown_pct: 12.0 # Circuit breaker: exit next Open & halt permanently if DD >= 12.0%
+
+diagnostics:
+  bootstrap_iterations: 2000
+  monte_carlo_iterations: 2000
+  cash_yield_annual_pct: 4.0     # Reference-only T-bill comparison on idle cash (core uses 0%)
+  random_seed: 42

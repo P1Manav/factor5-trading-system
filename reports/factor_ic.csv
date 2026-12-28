@@ -1,0 +1,6 @@
+factor,rank_ic_20d,p_value,quarterly_icir,samples
+trend_regime,-0.1411,0.0,-1.823,1258
+pullback_rsi,0.1972,0.0,2.249,1258
+volatility_regime,-0.0882,0.0017,-1.011,1258
+volume_conviction,-0.1843,0.0,-1.501,1258
+credit_stress_spread,-0.0513,0.0691,-0.116,1258

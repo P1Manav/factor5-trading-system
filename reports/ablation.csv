@@ -1,0 +1,13 @@
+variant,label,dev_return_pct,dev_sharpe,dev_max_dd_pct,dev_win_rate_pct,dev_trades,holdout_return_pct,holdout_sharpe,holdout_max_dd_pct,holdout_win_rate_pct,holdout_trades,dev_sharpe_delta,holdout_sharpe_delta
+ALL_5_LOCKED,Full 5-Factor (Locked Weights),9.18,0.343,-11.45,48.1,27,5.08,0.57,-3.69,71.4,7,0.0,0.0
+EQUAL_WEIGHT_5,Full 5-Factor (Equal 20% Each),14.58,0.531,-7.84,56.5,23,8.1,0.934,-3.74,80.0,5,0.188,0.364
+DROP_trend_regime,Leave-Out: trend_regime,-6.02,-0.326,-12.09,31.2,16,6.25,0.798,-4.12,75.0,8,-0.669,0.228
+DROP_pullback_rsi,Leave-Out: pullback_rsi,-5.22,-0.187,-12.05,31.8,22,4.01,0.437,-4.47,55.6,9,-0.53,-0.133
+DROP_volatility_regime,Leave-Out: volatility_regime,-4.98,-0.181,-12.18,19.1,21,18.5,1.5,-3.85,77.8,9,-0.524,0.93
+DROP_volume_conviction,Leave-Out: volume_conviction,23.88,0.772,-7.87,53.9,26,10.01,1.0,-2.53,75.0,8,0.429,0.43
+DROP_credit_stress_spread,Leave-Out: credit_stress_spread,18.45,0.579,-9.7,54.5,22,0.91,0.112,-4.04,44.4,9,0.236,-0.458
+ONLY_trend_regime,Standalone: trend_regime,27.52,0.656,-11.76,40.7,27,-1.76,-0.087,-6.57,36.4,11,0.313,-0.657
+ONLY_pullback_rsi,Standalone: pullback_rsi,26.03,0.624,-10.64,54.4,57,-6.54,-0.502,-11.48,50.0,28,0.281,-1.072
+ONLY_volatility_regime,Standalone: volatility_regime,21.44,0.7,-8.71,54.5,22,2.94,0.344,-3.62,50.0,8,0.357,-0.226
+ONLY_volume_conviction,Standalone: volume_conviction,1.88,0.098,-12.58,32.0,25,12.08,1.198,-2.83,77.8,9,-0.245,0.628
+ONLY_credit_stress_spread,Standalone: credit_stress_spread,-0.1,0.024,-12.5,38.7,31,10.51,0.93,-5.36,50.0,16,-0.319,0.36
