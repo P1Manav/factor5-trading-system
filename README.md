@@ -4,7 +4,7 @@ A causal 5-factor trading decision system on `SPY` (US Equities, NYSE Arca) usin
 
 ## Setup
 
-Python 3.10+ (tested in fresh Python 3.12 and 3.11 virtual environments):
+Python 3.10+ (install, tests, and full run verified in a fresh Windows Python 3.12 venv; macOS/Linux activate syntax below is standard and was not executed on this Windows machine):
 
 ```bash
 python -m venv .venv

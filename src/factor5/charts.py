@@ -85,7 +85,7 @@ def _apply_theme(pal: Dict[str, str]) -> None:
             "ytick.labelsize": 8.2,
             "axes.labelsize": 8.8,
             "axes.titlesize": 10.8,
-            "axes.titleweight": "medium",
+            "axes.titleweight": "normal",
             "axes.titlepad": 10,
             "axes.titlelocation": "left",
             "axes.spines.top": False,
@@ -132,7 +132,7 @@ def _render_suite(
         avg_exp = float(eq_df["exposure_pct"].mean())
         ax1.plot(eq_df.index, eq_df["em_equity"], color=pal["pos"], lw=1.25, ls="-.", alpha=0.9, label=f"Exposure-matched ({avg_exp:.1f}% {sym})")
     ax1.plot(eq_df.index, eq_df["bh_equity"], color=pal["secondary"], lw=1.15, ls="--", label=f"{sym} buy and hold")
-    ax1.axvspan(ho_ts, eq_df.index[-1], color=pal["holdout_fill"], alpha=0.09, label="Unseen holdout 2025–2026")
+    ax1.axvspan(ho_ts, eq_df.index[-1], color=pal["holdout_fill"], alpha=0.09, label="Holdout 2025–2026 (seen)")
     ax1.axvline(ho_ts, color=pal["holdout_line"], ls=":", lw=1.0, alpha=0.8)
     ax1.set_title(f"Portfolio value and drawdown — {sym} (2020–2026, total return)")
     ax1.set_ylabel("Value ($)")
@@ -191,7 +191,7 @@ def _render_suite(
     w = 0.36
     fig, ax = plt.subplots(figsize=(11.0, 4.3))
     ax.bar(x - w / 2, sub["dev_sharpe"], w, color=pal["accent"], label="Dev 2020–2024")
-    ax.bar(x + w / 2, sub["holdout_sharpe"], w, color=pal["warn"], label="Unseen holdout 2025–2026")
+    ax.bar(x + w / 2, sub["holdout_sharpe"], w, color=pal["warn"], label="Holdout 2025–2026 (seen)")
     ax.axhline(0, color=pal["spine"], lw=0.9)
     short_labels = []
     for vid in sub["variant"]:
@@ -205,7 +205,7 @@ def _render_suite(
     ax.set_xticks(x)
     ax.set_xticklabels(short_labels, fontsize=8.1)
     ax.set_ylabel("Sharpe ratio")
-    ax.set_title("Leave-one-out Sharpe ablation — dev vs unseen holdout")
+    ax.set_title("Leave-one-out Sharpe ablation — dev vs holdout (seen)")
     ax.legend(loc="upper left", ncol=2)
     for rect_set in ax.containers:
         for rect in rect_set:
@@ -398,7 +398,7 @@ def _render_suite(
     ax.plot(eq_df.index, r_strat, color=pal["accent"], lw=1.6, label="Factor5 rolling 252D Sharpe")
     ax.plot(eq_df.index, r_bh, color=pal["secondary"], lw=1.15, ls="--", label=f"{sym} B&H rolling 252D Sharpe")
     ax.axhline(0, color=pal["spine"], lw=0.9)
-    ax.axvspan(ho_ts, eq_df.index[-1], color=pal["holdout_fill"], alpha=0.09, label="Unseen holdout")
+    ax.axvspan(ho_ts, eq_df.index[-1], color=pal["holdout_fill"], alpha=0.09, label="Holdout (seen)")
     ax.set_title("Rolling 1-year Sharpe ratio")
     ax.set_ylabel("Sharpe")
     ax.xaxis.set_major_locator(mdates.YearLocator())

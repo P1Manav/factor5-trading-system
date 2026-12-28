@@ -833,7 +833,7 @@ def build_dashboard_html(
     <div class="topbar">
       <div>
         <h1 class="page-title" id="pageTitle">Overview</h1>
-        <p class="page-sub">Dev {cfg['splits']['dev_start']} to {cfg['splits']['dev_end']} &middot; Unseen holdout {cfg['splits']['holdout_start']} to {cfg['splits']['holdout_end']} &middot; Next-open causal fills</p>
+        <p class="page-sub">Dev {cfg['splits']['dev_start']} to {cfg['splits']['dev_end']} &middot; Holdout {cfg['splits']['holdout_start']} to {cfg['splits']['holdout_end']} (seen) &middot; Next-open causal fills</p>
       </div>
       <div class="top-actions">
         <button class="btn" id="themeBtn" onclick="toggleTheme()">{ICONS['theme']}<span id="themeTxt">Light theme</span></button>

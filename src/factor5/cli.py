@@ -149,7 +149,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     sym = cfg["product"]["symbol"]
     print(f"\n=== FACTOR5 TRADING DECISION SYSTEM ({sym}, total return) ===")
-    for label, res in [("DEV (2020-2024)", dev_res), ("UNSEEN HOLDOUT (2025-2026)", ho_res), ("FULL (2020-2026)", full_res)]:
+    for label, res in [("DEV (2020-2024)", dev_res), ("HOLDOUT (2025-2026, seen)", ho_res), ("FULL (2020-2026)", full_res)]:
         m, b, em = res["metrics"], res["benchmark_metrics"], res["exposure_matched_metrics"]
         print(
             f"  {label:<28} | Ret: {m['Total Return (%)']:+6.2f}% (EM {em['Total Return (%)']:+6.2f}%, B&H {b['Total Return (%)']:+6.2f}%) "
