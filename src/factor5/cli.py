@@ -1,4 +1,4 @@
-"""Command-line interface for Factor5: run, demo, and explain subcommands."""
+"""Command-line interface for Factor5: run, demo, explain, and signal subcommands."""
 from __future__ import annotations
 
 import argparse
@@ -10,12 +10,16 @@ import pandas as pd
 
 from .analytics import (
     compute_cash_yield_comparison,
+    compute_exit_forensics,
     compute_period_returns,
     compute_regime_breakdown,
+    compute_relative_risk_metrics,
+    compute_vix_validation,
     run_ablation_suite,
     run_block_bootstrap,
     run_cost_sensitivity,
     run_cross_instrument_check,
+    run_dev_parameter_grid,
     run_monte_carlo_trades,
 )
 from .config import apply_overrides, load_config
@@ -69,6 +73,41 @@ def cmd_run(args: argparse.Namespace) -> int:
     block_bs = run_block_bootstrap(full_res["equity_curve"], iterations=int(diag_cfg.get("bootstrap_iterations", 2000)), seed=seed)
     mc = run_monte_carlo_trades(full_res["trades"], init_cap, iterations=int(diag_cfg.get("monte_carlo_iterations", 2000)), seed=seed)
     cash_cmp = compute_cash_yield_comparison(full_res["equity_curve"], init_cap, annual_yield_pct=float(diag_cfg.get("cash_yield_annual_pct", 4.0)))
+    rel_risk = compute_relative_risk_metrics(full_res["equity_curve"], full_res["trades"])
+    exit_df = compute_exit_forensics(full_res["trades"])
+    dev_grid_df = run_dev_parameter_grid(cfg, asset_df, factors_df)
+    vix_df, vix_summary = compute_vix_validation(cfg, factors_df, full_res["decisions"], root_dir=root)
+
+    # Latest-bar live signal snapshot
+    last_dt = asset_df.index[-1]
+    last_close = float(asset_df.loc[last_dt, "Close"])
+    last_in_pos = bool(full_res["open_position"] is not None)
+    last_dec = eng.decision_engine.decide(factors_df.loc[last_dt], in_position=last_in_pos)
+    latest_signal = {
+        "date": last_dt.strftime("%Y-%m-%d"),
+        "close": round(last_close, 2),
+        "in_position": last_in_pos,
+        "action": last_dec.action,
+        "score": round(last_dec.score, 4),
+        "reason": last_dec.reason,
+        "factor_values": {k: round(v, 4) for k, v in last_dec.factor_values.items()},
+        "contributions": {k: round(v, 4) for k, v in last_dec.contributions.items()},
+        "suggested_stop_price": round(last_close * (1.0 - float(cfg["strategy"]["stop_loss_pct"]) / 100.0), 2),
+        "suggested_trail_trigger": round(last_close * (1.0 + float(cfg["strategy"]["trailing_activation_pct"]) / 100.0), 2),
+    }
+
+    # Exact accounting reconciliation check
+    sum_pnl = float(full_res["trades"]["pnl_dollars"].sum()) if not full_res["trades"].empty else 0.0
+    unr = float(full_res["open_position"]["unrealized_pnl_dollars"]) if full_res["open_position"] else 0.0
+    final_eq = float(full_res["metrics"]["Final Portfolio ($)"])
+    reconciliation = {
+        "initial_capital": init_cap,
+        "sum_closed_pnl": round(sum_pnl, 2),
+        "open_unrealized_pnl": round(unr, 2),
+        "final_equity": round(final_eq, 2),
+        "rounding_diff": round(final_eq - (init_cap + sum_pnl + unr), 4),
+        "passed": abs(final_eq - (init_cap + sum_pnl + unr)) < 0.50,
+    }
 
     out_dir = root / args.out
     write_all_outputs(
@@ -89,6 +128,13 @@ def cmd_run(args: argparse.Namespace) -> int:
         block_bootstrap=block_bs,
         monte_carlo=mc,
         cash_yield_cmp=cash_cmp,
+        relative_risk=rel_risk,
+        exit_df=exit_df,
+        dev_grid_df=dev_grid_df,
+        vix_df=vix_df,
+        vix_summary=vix_summary,
+        latest_signal=latest_signal,
+        reconciliation=reconciliation,
     )
 
     sym = cfg["product"]["symbol"]
@@ -101,9 +147,11 @@ def cmd_run(args: argparse.Namespace) -> int:
             f"| MaxDD: {m['Max Drawdown (%)']:6.2f}% (B&H {b['Max Drawdown (%)']:6.2f}%) "
             f"| Win: {m['Win Rate (%)']:4.1f}% | Trades: {int(m['Total Trades'])}"
         )
+    print(f"  Beta: {rel_risk['beta']:.3f} | Vol: {full_res['metrics']['Annualized Volatility (%)']:.2f}% vs {full_res['benchmark_metrics']['Annualized Volatility (%)']:.2f}% B&H | Capture Up/Dn: {rel_risk['monthly_upside_capture_pct']:.1f}% / {rel_risk['monthly_downside_capture_pct']:.1f}%")
+    print(f"  Reconciliation: diff=${reconciliation['rounding_diff']:+.4f} (PASS={reconciliation['passed']})")
     print(f"\n  [OK] Interactive Dashboard : {out_dir / 'dashboard.html'}")
     print(f"  [OK] Markdown Report       : {out_dir / 'BACKTEST_REPORT.md'}")
-    print(f"  [OK] Charts (6 PNGs)       : {out_dir / 'charts'}")
+    print(f"  [OK] Charts (8 PNGs)       : {out_dir / 'charts'}")
     return 0
 
 
@@ -133,6 +181,24 @@ def cmd_explain(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_signal(args: argparse.Namespace) -> int:
+    root = _resolve_root()
+    cfg = load_config(root / args.config)
+    cfg = apply_overrides(cfg, symbol=args.symbol, weights_override=args.weights)
+    asset_df, aux_df = load_aligned_data(cfg, root_dir=root)
+    factors_df = compute_factors(asset_df, aux_df, cfg["factors"]["params"])
+    last_dt = asset_df.index[-1]
+    last_close = float(asset_df.loc[last_dt, "Close"])
+
+    eng = BacktestEngine(cfg)
+    dec = eng.decision_engine.decide(factors_df.loc[last_dt], in_position=bool(args.in_position))
+    print(format_waterfall(last_dt.strftime("%Y-%m-%d"), last_close, dec, eng.decision_engine.weights))
+    sl_px = last_close * (1.0 - float(cfg["strategy"]["stop_loss_pct"]) / 100.0)
+    tr_px = last_close * (1.0 + float(cfg["strategy"]["trailing_activation_pct"]) / 100.0)
+    print(f"  Risk Plan (if entering next Open): Hard Stop ${sl_px:.2f} (-{cfg['strategy']['stop_loss_pct']:.1f}%) | Trail Activates ${tr_px:.2f} (+{cfg['strategy']['trailing_activation_pct']:.1f}%)")
+    return 0
+
+
 def cmd_demo(args: argparse.Namespace) -> int:
     root = _resolve_root()
     out_dir = root / args.out
@@ -150,10 +216,13 @@ def cmd_demo(args: argparse.Namespace) -> int:
     ablation = pd.read_csv(out_dir / "ablation.csv")
     stress = pd.read_csv(out_dir / "stress_tests.csv")
     cross = pd.read_csv(out_dir / "cross_instrument.csv")
+    exits = pd.read_csv(out_dir / "exit_forensics.csv")
+    rr = summary.get("relative_risk", {})
+    vs = summary.get("vix_summary", {})
 
-    print("=" * 76)
+    print("=" * 78)
     print("  FACTOR5 TRADING DECISION SYSTEM — GUIDED DEMO")
-    print("=" * 76)
+    print("=" * 78)
     for label, mk, bk in [
         ("DEV 2020-2024", summary["dev_metrics"], summary["dev_benchmark"]),
         ("HOLDOUT (UNSEEN)", summary["holdout_metrics"], summary["holdout_benchmark"]),
@@ -164,12 +233,18 @@ def cmd_demo(args: argparse.Namespace) -> int:
             f"| Sharpe {mk['Sharpe Ratio']:5.3f} | MaxDD {mk['Max Drawdown (%)']:6.2f}% "
             f"| Win {mk['Win Rate (%)']:4.1f}% | Trades {int(mk['Total Trades'])}"
         )
+    print(f"\n  Market Beta: {rr.get('beta')} | Capture Up/Down: {rr.get('monthly_upside_capture_pct')}% / {rr.get('monthly_downside_capture_pct')}% | Ulcer Index: {rr.get('ulcer_index')}")
+    if vs:
+        print(f"  External ^VIX Cross-Check: r={vs.get('corr_vix_vs_vol_regime')} (avg VIX when vetoed: {vs.get('avg_vix_when_vetoed')} vs {vs.get('avg_vix_otherwise')})")
 
     print("\n--- SAMPLE COVID-ERA & STOP-LOSS TRADES ---")
     for _, r in trades.head(3).iterrows():
         print(f"  #{int(r['trade_id'])} {r['entry_date']} -> {r['exit_date']} | {r['pnl_pct']:+.2f}% | {r['exit_type']}")
         print(f"     IN : {r['entry_reason']}")
         print(f"     OUT: {r['exit_reason']}")
+
+    print("\n--- EXIT-TYPE FORENSICS ---")
+    print(exits.to_string(index=False))
 
     print("\n--- ABLATION HIGHLIGHTS (SHARPE) ---")
     print(ablation[ablation["variant"].str.startswith(("ALL_5", "EQUAL_", "DROP_"))][["variant", "dev_sharpe", "holdout_sharpe", "dev_sharpe_delta", "holdout_sharpe_delta"]].to_string(index=False))
@@ -179,7 +254,6 @@ def cmd_demo(args: argparse.Namespace) -> int:
 
     print("\n--- UNTUNED CROSS-INSTRUMENT CHECK ---")
     print(cross.to_string(index=False))
-
     print(f"\n[OK] Open {out_dir / 'dashboard.html'} in a browser for the interactive walkthrough.")
     return 0
 
@@ -188,7 +262,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="factor5", description="Factor5 Trading Decision System CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_run = sub.add_parser("run", help="Run full backtest, diagnostics, charts, and HTML dashboard")
+    p_run = sub.add_parser("run", help="Run full backtest, diagnostics, 8 charts, and HTML dashboard")
     p_run.add_argument("--config", default="config/strategy.yaml")
     p_run.add_argument("--out", default="reports")
     p_run.add_argument("--symbol", default=None, help="Override instrument symbol (e.g. QQQ, IWM)")
@@ -207,6 +281,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_exp.add_argument("--weights", default=None)
     p_exp.add_argument("--in-position", action="store_true", help="Evaluate exit/hold rules as if long")
     p_exp.set_defaults(func=cmd_explain)
+
+    p_sig = sub.add_parser("signal", help="Print latest available bar signal, waterfall, and stop plan")
+    p_sig.add_argument("--config", default="config/strategy.yaml")
+    p_sig.add_argument("--symbol", default=None)
+    p_sig.add_argument("--weights", default=None)
+    p_sig.add_argument("--in-position", action="store_true")
+    p_sig.set_defaults(func=cmd_signal)
 
     p_demo = sub.add_parser("demo", help="Print crisp guided demo summary")
     p_demo.add_argument("--config", default="config/strategy.yaml")

@@ -168,39 +168,40 @@ def compute_factor_diagnostics(
     factors_df: pd.DataFrame,
     start_date: str,
     end_date: str,
-    horizon_days: int = 20,
+    horizons: tuple[int, ...] = (5, 20, 60, 120),
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Compute factor correlation matrix and forward-return Rank IC (diagnostic only, never used in trading)."""
+    """Compute factor correlation matrix and multi-horizon forward-return Rank IC (diagnostic only)."""
     mask = (factors_df.index >= pd.Timestamp(start_date)) & (factors_df.index <= pd.Timestamp(end_date))
     f_sub = factors_df.loc[mask, list(FACTOR_NAMES)].dropna()
     corr_df = f_sub.corr().round(3)
 
-    fwd_ret = asset_df["Close"].pct_change(horizon_days).shift(-horizon_days)
     ic_rows = []
     for name in FACTOR_NAMES:
-        joined = pd.concat([factors_df.loc[mask, name], fwd_ret.loc[mask]], axis=1).dropna()
-        if len(joined) < 30:
-            ic_rows.append({"factor": name, "rank_ic_20d": 0.0, "p_value": 1.0, "samples": len(joined)})
-            continue
-        rho, pval = spearmanr(joined.iloc[:, 0], joined.iloc[:, 1])
-        # Compute quarterly IC stability (mean / std across non-overlapping quarters)
-        q_ics = []
-        for _, qgrp in joined.groupby([joined.index.year, joined.index.quarter]):
-            if len(qgrp) >= 15 and qgrp.iloc[:, 0].nunique() > 3:
-                qr, _ = spearmanr(qgrp.iloc[:, 0], qgrp.iloc[:, 1])
-                if not np.isnan(qr):
-                    q_ics.append(float(qr))
-        ic_mean = float(np.mean(q_ics)) if q_ics else 0.0
-        ic_std = float(np.std(q_ics, ddof=1)) if len(q_ics) > 1 else 0.0
-        icir = (ic_mean / ic_std) if ic_std > 0 else 0.0
-        ic_rows.append(
-            {
-                "factor": name,
-                "rank_ic_20d": round(float(rho), 4),
-                "p_value": round(float(pval), 4),
-                "quarterly_icir": round(icir, 3),
-                "samples": int(len(joined)),
-            }
-        )
+        row: Dict[str, Any] = {"factor": name}
+        for h in horizons:
+            fwd_ret = asset_df["Close"].pct_change(h).shift(-h)
+            joined = pd.concat([factors_df.loc[mask, name], fwd_ret.loc[mask]], axis=1).dropna()
+            if len(joined) < 30:
+                row[f"ic_{h}d"] = 0.0
+                if h == 20:
+                    row["p_val_20d"] = 1.0
+                    row["q_icir_20d"] = 0.0
+                    row["samples"] = int(len(joined))
+                continue
+            rho, pval = spearmanr(joined.iloc[:, 0], joined.iloc[:, 1])
+            row[f"ic_{h}d"] = round(float(rho), 4)
+            if h == 20:
+                row["p_val_20d"] = round(float(pval), 4)
+                q_ics = []
+                for _, qgrp in joined.groupby([joined.index.year, joined.index.quarter]):
+                    if len(qgrp) >= 15 and qgrp.iloc[:, 0].nunique() > 3:
+                        qr, _ = spearmanr(qgrp.iloc[:, 0], qgrp.iloc[:, 1])
+                        if not np.isnan(qr):
+                            q_ics.append(float(qr))
+                ic_mean = float(np.mean(q_ics)) if q_ics else 0.0
+                ic_std = float(np.std(q_ics, ddof=1)) if len(q_ics) > 1 else 0.0
+                row["q_icir_20d"] = round((ic_mean / ic_std) if ic_std > 0 else 0.0, 3)
+                row["samples"] = int(len(joined))
+        ic_rows.append(row)
     ic_df = pd.DataFrame(ic_rows)
     return corr_df, ic_df

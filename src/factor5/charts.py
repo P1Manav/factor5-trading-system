@@ -39,6 +39,9 @@ def generate_all_charts(
     corr_df: pd.DataFrame,
     regime_df: pd.DataFrame,
     mc_summary: Dict[str, Any],
+    vix_df: pd.DataFrame | None = None,
+    dev_grid_df: pd.DataFrame | None = None,
+    exit_df: pd.DataFrame | None = None,
 ) -> Dict[str, Path]:
     _style_defaults()
     charts_dir = out_dir / "charts"
@@ -220,5 +223,80 @@ def generate_all_charts(
     fig.savefig(p)
     plt.close(fig)
     paths["regime_and_montecarlo"] = p
+
+    # 7. External CBOE ^VIX vs Causal Internal Volatility Regime Factor
+    if vix_df is not None and not vix_df.empty:
+        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11.5, 6.4), sharex=True, gridspec_kw={"height_ratios": [1.5, 1]})
+        ax1.plot(vix_df.index, vix_df["vix_close"], color="#DC2626", lw=1.25, label="CBOE ^VIX (Implied Vol)")
+        ax1.axhline(30.0, color="#991B1B", ls="--", lw=1.0, label="Panic Threshold (VIX=30)")
+        veto_mask = vix_df["vetoed"] == 1
+        if veto_mask.any():
+            ax1.scatter(vix_df.index[veto_mask], vix_df.loc[veto_mask, "vix_close"], color="#F59E0B", s=16, zorder=4, label="Risk/Vol Veto Blocked Entry")
+        ax1.axvspan(ho_ts, vix_df.index[-1], color="#F59E0B", alpha=0.10)
+        ax1.set_title("External Cross-Check: CBOE ^VIX vs Causal Volatility Regime Factor", fontsize=12.5)
+        ax1.set_ylabel("^VIX Index")
+        ax1.legend(loc="upper right", frameon=True, fontsize=8.5)
+
+        ax2.plot(vix_df.index, vix_df["vol_regime"], color="#0F62FE", lw=1.15, label="Internal volatility_regime [-1, +1]")
+        ax2.axhline(float(cfg["strategy"]["vol_veto_threshold"]), color="#991B1B", ls=":", lw=1.2, label=f"Vol Veto ({cfg['strategy']['vol_veto_threshold']:.2f})")
+        ax2.fill_between(vix_df.index, vix_df["vol_regime"], float(cfg["strategy"]["vol_veto_threshold"]), where=(vix_df["vol_regime"] < float(cfg["strategy"]["vol_veto_threshold"])), color="#DC2626", alpha=0.18)
+        ax2.axvspan(ho_ts, vix_df.index[-1], color="#F59E0B", alpha=0.10)
+        ax2.set_ylabel("Factor Score")
+        ax2.set_xlabel("Date")
+        ax2.set_ylim(-1.08, 1.08)
+        ax2.xaxis.set_major_locator(mdates.YearLocator())
+        ax2.legend(loc="lower right", frameon=True, fontsize=8.5)
+        fig.tight_layout()
+        p = charts_dir / "vix_and_vol_regime.png"
+        fig.savefig(p)
+        plt.close(fig)
+        paths["vix_and_vol_regime"] = p
+
+    # 8. Dev-Only Parameter Plateau Heatmap & Exit-Type Forensics
+    if dev_grid_df is not None and not dev_grid_df.empty and exit_df is not None and not exit_df.empty:
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.8, 4.8), gridspec_kw={"width_ratios": [1.2, 1]})
+        piv = dev_grid_df.pivot(index="stop_loss_pct", columns="entry_threshold", values="dev_sharpe")
+        mat = piv.values
+        vmax = max(abs(float(np.nanmin(mat))), abs(float(np.nanmax(mat))), 0.5)
+        im = ax1.imshow(mat, cmap="RdYlGn", vmin=-vmax, vmax=vmax, aspect="auto")
+        ax1.set_xticks(range(len(piv.columns)))
+        ax1.set_xticklabels([f"{c:.2f}" for c in piv.columns], fontsize=8.5)
+        ax1.set_yticks(range(len(piv.index)))
+        ax1.set_yticklabels([f"{r:.1f}%" for r in piv.index], fontsize=8.5)
+        ax1.set_xlabel("Entry Score Threshold")
+        ax1.set_ylabel("Hard Stop-Loss (%)")
+        ax1.grid(False)
+        lock_et = float(cfg["strategy"]["entry_threshold"])
+        lock_sl = float(cfg["strategy"]["stop_loss_pct"])
+        for i, rval in enumerate(piv.index):
+            for j, cval in enumerate(piv.columns):
+                val = mat[i, j]
+                is_locked = abs(float(rval) - lock_sl) < 1e-6 and abs(float(cval) - lock_et) < 1e-6
+                txt = f"{val:.2f}*" if is_locked else f"{val:.2f}"
+                ax1.text(j, i, txt, ha="center", va="center", fontsize=8.2, fontweight="bold" if is_locked else "normal", color="#0F172A")
+                if is_locked:
+                    rect = plt.Rectangle((j - 0.48, i - 0.48), 0.96, 0.96, fill=False, edgecolor="#0F172A", linewidth=2.2)
+                    ax1.add_patch(rect)
+        ax1.set_title("Dev-Only Sharpe Plateau (* = Locked Config)", fontsize=11.3)
+        fig.colorbar(im, ax=ax1, label="Dev Sharpe")
+
+        ex_colors = {"TRAILING_STOP": "#16A34A", "SIGNAL": "#0F62FE", "STOP_LOSS": "#DC2626", "CIRCUIT_BREAKER": "#7F1D1D"}
+        colors = [ex_colors.get(k, "#64748B") for k in exit_df["exit_type"]]
+        bars = ax2.bar(exit_df["exit_type"], exit_df["avg_pnl_pct"], color=colors, width=0.55)
+        ax2.axhline(0, color="#334155", lw=0.9)
+        ax2.set_ylabel("Average Trade P&L (%)")
+        ax2.set_title("Exit-Type Forensics (Full Span)", fontsize=11.3)
+        for rect, cnt, days in zip(bars, exit_df["count"], exit_df["avg_hold_days"]):
+            h = rect.get_height()
+            va = "bottom" if h >= 0 else "top"
+            off = 0.15 if h >= 0 else -0.15
+            ax2.text(rect.get_x() + rect.get_width() / 2, h + off, f"{h:+.2f}%\nn={cnt}, {days:.0f}d", ha="center", va=va, fontsize=8, fontweight="bold")
+        pad = max(abs(float(exit_df["avg_pnl_pct"].max())), abs(float(exit_df["avg_pnl_pct"].min())), 3.0) * 0.35
+        ax2.set_ylim(float(exit_df["avg_pnl_pct"].min()) - pad, float(exit_df["avg_pnl_pct"].max()) + pad)
+        fig.tight_layout()
+        p = charts_dir / "dev_sensitivity_and_exits.png"
+        fig.savefig(p)
+        plt.close(fig)
+        paths["dev_sensitivity_and_exits"] = p
 
     return paths

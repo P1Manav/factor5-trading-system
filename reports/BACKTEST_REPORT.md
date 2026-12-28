@@ -5,7 +5,8 @@
 - **Warmup:** 2019 (strictly excluded) | **Dev:** `2020-01-01 → 2024-12-31` | **Unseen Holdout:** `2025-01-01 → 2026-12-24`
 - **Costs:** 0.05% commission + 3.0 bps slippage per side (~16 bps round-trip)
 - **Execution:** Signal at bar `t` Close → fill at bar `t+1` Open (zero lookahead)
-- **Interactive View:** Open [`dashboard.html`](dashboard.html) in any browser (zero external dependencies)
+- **Accounting Reconciliation:** Initial `$100,000.00` + Closed P&L `$14,774.34` + Open `$0.00` vs Final `$114,774.33` (diff `$-0.0100`, PASS=`True`)
+- **Interactive Dashboard:** Open [`dashboard.html`](dashboard.html) in any browser (zero CDN dependencies)
 
 ## 1. Performance Summary
 
@@ -14,6 +15,14 @@
 | Dev (2020-01-01 -> 2024-12-31) | 9.18 | 81.00 | 0.343 | 0.667 | -11.45 | -34.10 | 48.15 | 27 |
 | UNSEEN Holdout (2025-01-01 -> 2026-12-24) | 5.08 | 25.49 | 0.570 | 0.761 | -3.69 | -19.00 | 71.43 | 7 |
 | Full (2020-01-01 -> 2026-12-24) | 14.77 | 128.61 | 0.398 | 0.687 | -11.45 | -34.10 | 52.94 | 34 |
+
+### Benchmark-Relative Risk Metrics (Full Span)
+
+- **Market Beta vs `SPY`:** `0.117` | **Ann. Volatility:** `5.34%` vs `20.19%` B&H
+- **Monthly Upside / Downside Capture:** `20.9%` / `24.9%`
+- **Ulcer Index:** `4.73` | **Max DD Duration:** `664` trading days
+- **Avg Exposure:** `30.4%` (nonzero mean `57.1%`, max `73.0%`)
+- **Streaks:** Longest win `4` trades | Longest loss `6` trades
 
 ![Equity and Drawdown](charts/equity_and_drawdown.png)
 
@@ -27,7 +36,7 @@
 | volume_conviction | 0.15 | No | tanh(sum20(sign(ret) * C * V) / sum20(C * V) / 0.25) |
 | credit_stress_spread | 0.25 | Yes | tanh(zscore126(log_roc20(HYG / IEF)) / 1.5) |
 
-## 3. Profit Targets & Hard Risk Limits (Full Span)
+## 3. Profit Targets, Limits & Exit-Type Forensics
 
 | Period | Target (%) | Avg Actual (%) | Hits | Hit Rate (%) |
 | --- | --- | --- | --- | --- |
@@ -35,12 +44,14 @@
 | Weekly | 1.00 | 0.04 | 31/364 | 8.52 |
 | Monthly | 2.50 | 0.18 | 8/83 | 9.64 |
 
-- **Max loss per trade:** `-2.5%` (gap-down `Open` + intraday `Low` checked)
-- **Daily loss pause (`-1.5%`):** 5 events
-- **Monthly loss pause (`-5.0%`):** 1 events
-- **Overall max DD circuit breaker (`-12.0%`):** False (never)
-- **Volatility-vetoed entry signals:** 47
-- **Time in market:** 53.3% | **Total commissions paid:** $2,003.98
+- **Max loss per trade:** `-2.5%` | **Daily pause (`-1.5%`):** 5 | **Monthly pause (`-5.0%`):** 1 | **Circuit breaker (`-12.0%`):** False
+- **Volatility-vetoed entry signals:** 47 | **Total commissions:** $2,003.98
+
+| exit_type | count | share_pct | avg_pnl_pct | total_pnl_usd | avg_hold_days | same_day_exits |
+| --- | --- | --- | --- | --- | --- | --- |
+| STOP_LOSS | 16 | 47.10 | -2.68 | -25181.24 | 8.70 | 2 |
+| TRAILING_STOP | 10 | 29.40 | 4.83 | 27659.17 | 84.10 | 0 |
+| SIGNAL | 8 | 23.50 | 2.68 | 12296.41 | 46.40 | 0 |
 
 ## 4. Profit by Year & Market Regime
 
@@ -63,7 +74,7 @@
 
 ![Monthly Returns Heatmap](charts/monthly_returns_heatmap.png)
 
-## 5. Ablation, Correlation & Rank IC Diagnostics
+## 5. Ablation, Correlation & Multi-Horizon Rank IC
 
 | variant | label | dev_return_pct | dev_sharpe | dev_max_dd_pct | dev_win_rate_pct | dev_trades | holdout_return_pct | holdout_sharpe | holdout_max_dd_pct | holdout_win_rate_pct | holdout_trades | dev_sharpe_delta | holdout_sharpe_delta |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -84,25 +95,35 @@
 
 ![Factor Correlation](charts/factor_correlation.png)
 
-### Forward 20-Day Rank IC (Dev Diagnostic Only)
+### Multi-Horizon Forward Rank IC (Dev Diagnostic Only)
 
-| factor | rank_ic_20d | p_value | quarterly_icir | samples |
-| --- | --- | --- | --- | --- |
-| trend_regime | -0.141 | 0.00 | -1.823 | 1258 |
-| pullback_rsi | 0.197 | 0.00 | 2.249 | 1258 |
-| volatility_regime | -0.088 | 0.00 | -1.011 | 1258 |
-| volume_conviction | -0.184 | 0.00 | -1.501 | 1258 |
-| credit_stress_spread | -0.051 | 0.07 | -0.116 | 1258 |
+| factor | ic_5d | ic_20d | p_val_20d | q_icir_20d | samples | ic_60d | ic_120d |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| trend_regime | -0.087 | -0.141 | 0.00 | -1.823 | 1258 | -0.021 | 0.049 |
+| pullback_rsi | 0.099 | 0.197 | 0.00 | 2.249 | 1258 | 0.177 | 0.083 |
+| volatility_regime | -0.025 | -0.088 | 0.00 | -1.011 | 1258 | -0.010 | 0.070 |
+| volume_conviction | -0.074 | -0.184 | 0.00 | -1.501 | 1258 | -0.104 | -0.051 |
+| credit_stress_spread | -0.058 | -0.051 | 0.07 | -0.116 | 1258 | -0.085 | -0.128 |
 
-## 6. Statistical Resampling & Monte Carlo Risk
+## 6. External CBOE `^VIX` Cross-Check
+
+- **Correlation (`^VIX` vs `volatility_regime`):** `-0.49` (expected strongly negative)
+- **Correlation (`^VIX` vs 20D Realized Vol):** `0.803`
+- **Avg `^VIX` when vetoed vs otherwise:** `23.7` vs `20.6` (150 days with `VIX >= 30`)
+
+![VIX and Vol Regime](charts/vix_and_vol_regime.png)
+
+## 7. Dev-Only Parameter Plateau & Statistical Resampling
 
 - **Block Bootstrap (2,000×, 20d blocks):** Strategy Sharpe 95% CI `[-0.358, 1.097]` vs B&H `[-0.024, 1.436]`
-- **Probability of lower Max DD than B&H:** **98.9%** (median DD `-11.29%` vs `-31.43%`)
-- **Monte Carlo Trade Reshuffle (2,000×):** Reshuffled Max DD — median `-7.05%`, 5th pct (worst sequence) `-11.00%`, 95th pct (best) `-4.57%` (terminal equity is order-invariant under multiplicative compounding)
+- **Prob. lower Max DD than B&H:** **98.9%** (median DD `-11.29%` vs `-31.43%`)
+- **Monte Carlo Trade Reshuffle (2,000×):** Reshuffled Max DD — median `-7.05%`, 5th pct (worst sequence) `-11.00%`, 95th pct `-4.57%` (terminal equity is order-invariant under multiplicative compounding)
+
+![Dev Sensitivity and Exits](charts/dev_sensitivity_and_exits.png)
 
 ![Regime and Monte Carlo](charts/regime_and_montecarlo.png)
 
-## 7. Market Stress Tests (Dev Window)
+## 8. Market Stress Tests (Dev Window)
 
 | scenario | description | total_return_pct | sharpe | max_dd_pct | win_rate_pct | circuit_breaker | trades |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -113,7 +134,7 @@
 | Credit Freeze (HYG -15%, 15d) | Bond market distress testing bonus credit factor | 11.31 | 0.415 | -8.67 | 52.00 | 0 | 25 |
 | Stagflation Grind (6 months) | -0.08%/day slow bleed across 126 sessions | 8.30 | 0.320 | -10.03 | 50.00 | 0 | 26 |
 
-## 8. Transaction Cost Sensitivity (Full Span)
+## 9. Transaction Cost Sensitivity (Full Span)
 
 | cost_multiplier | commission_pct_side | slippage_bps_side | round_trip_bps | total_return_pct | sharpe | max_dd_pct | commissions_usd | trades |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -123,7 +144,7 @@
 | 2x | 0.10 | 6.00 | 32.00 | 11.58 | 0.320 | -11.91 | 3948.79 | 34 |
 | 4x | 0.20 | 12.00 | 64.00 | -5.91 | -0.204 | -12.21 | 4081.55 | 18 |
 
-## 9. Untuned Cross-Instrument Check (Same Locked SPY Weights)
+## 10. Untuned Cross-Instrument Generalization (Same Locked SPY Weights)
 
 | symbol | role | return_pct | bh_return_pct | sharpe | bh_sharpe | max_dd_pct | bh_max_dd_pct | win_rate_pct | trades |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -131,7 +152,7 @@
 | QQQ | Untuned Check | 41.76 | 217.30 | 0.715 | 0.780 | -9.03 | -35.62 | 42.50 | 47 |
 | IWM | Untuned Check | 7.18 | 60.64 | 0.290 | 0.398 | -12.12 | -41.07 | 30.80 | 13 |
 
-## 10. Idle Cash Yield Context (Reference Only — Core Uses 0%)
+## 11. Idle Cash Yield Context (Reference Only — Core Uses 0%)
 
 - Avg idle cash: **69.6%**
 - Core 0% idle cash return: **+14.77%**

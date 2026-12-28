@@ -283,3 +283,159 @@ def run_cross_instrument_check(cfg: Dict[str, Any], root_dir: Path) -> pd.DataFr
             }
         )
     return pd.DataFrame(rows)
+
+
+def compute_relative_risk_metrics(eq_df: pd.DataFrame, trades_df: pd.DataFrame) -> Dict[str, Any]:
+    """Compute Beta, Alpha, Information Ratio, Ulcer Index, Capture Ratios, and streaks."""
+    sr = eq_df["equity"].pct_change().dropna().values
+    br = eq_df["bh_equity"].pct_change().dropna().values
+    var_b = float(np.var(br, ddof=1))
+    beta = float(np.cov(sr, br, ddof=1)[0, 1] / var_b) if var_b > 0 else 0.0
+    alpha_ann = float((np.mean(sr) - beta * np.mean(br)) * 252.0 * 100.0)
+    active = sr - br
+    te_std = float(np.std(active, ddof=1))
+    info_ratio = float((np.mean(active) / te_std) * np.sqrt(252.0)) if te_std > 0 else 0.0
+    ulcer_index = float(np.sqrt(np.mean(np.square(eq_df["drawdown_pct"].values))))
+
+    # Longest drawdown duration (consecutive trading days below peak)
+    dd_vals = eq_df["drawdown_pct"].values
+    max_dd_dur = cur = 0
+    for d in dd_vals:
+        if d < -1e-9:
+            cur += 1
+            if cur > max_dd_dur:
+                max_dd_dur = cur
+        else:
+            cur = 0
+
+    # Monthly upside / downside capture ratios
+    m_ret = eq_df[["equity", "bh_equity"]].resample("ME").last().pct_change().dropna()
+    up_m = m_ret[m_ret["bh_equity"] > 0]
+    dn_m = m_ret[m_ret["bh_equity"] < 0]
+    upside_cap = float((up_m["equity"].mean() / up_m["bh_equity"].mean()) * 100.0) if len(up_m) else 0.0
+    downside_cap = float((dn_m["equity"].mean() / dn_m["bh_equity"].mean()) * 100.0) if len(dn_m) else 0.0
+
+    # Win/loss streaks
+    max_win_streak = max_loss_streak = cw = cl = 0
+    if not trades_df.empty:
+        for pnl in trades_df["pnl_dollars"].values:
+            if pnl > 0:
+                cw += 1
+                cl = 0
+                max_win_streak = max(max_win_streak, cw)
+            else:
+                cl += 1
+                cw = 0
+                max_loss_streak = max(max_loss_streak, cl)
+
+    return {
+        "beta": round(beta, 3),
+        "alpha_ann_pct": round(alpha_ann, 2),
+        "information_ratio": round(info_ratio, 3),
+        "ulcer_index": round(ulcer_index, 2),
+        "max_dd_duration_days": int(max_dd_dur),
+        "monthly_upside_capture_pct": round(upside_cap, 1),
+        "monthly_downside_capture_pct": round(downside_cap, 1),
+        "avg_exposure_pct": round(float(eq_df["exposure_pct"].mean()), 1),
+        "max_exposure_pct": round(float(eq_df["exposure_pct"].max()), 1),
+        "avg_nonzero_exposure_pct": round(float(eq_df.loc[eq_df["exposure_pct"] > 0, "exposure_pct"].mean()), 1) if (eq_df["exposure_pct"] > 0).any() else 0.0,
+        "max_win_streak": int(max_win_streak),
+        "max_loss_streak": int(max_loss_streak),
+    }
+
+
+def compute_exit_forensics(trades_df: pd.DataFrame) -> pd.DataFrame:
+    """Summarize closed trades grouped by exit mechanism (STOP_LOSS, TRAILING_STOP, SIGNAL, etc.)."""
+    if trades_df.empty:
+        return pd.DataFrame()
+    rows = []
+    for etype, grp in trades_df.groupby("exit_type"):
+        rows.append(
+            {
+                "exit_type": str(etype),
+                "count": int(len(grp)),
+                "share_pct": round(len(grp) / len(trades_df) * 100.0, 1),
+                "avg_pnl_pct": round(float(grp["pnl_pct"].mean()), 2),
+                "total_pnl_usd": round(float(grp["pnl_dollars"].sum()), 2),
+                "avg_hold_days": round(float(grp["holding_days"].mean()), 1),
+                "same_day_exits": int((grp["holding_days"] == 0).sum()),
+            }
+        )
+    return pd.DataFrame(rows).sort_values("count", ascending=False).reset_index(drop=True)
+
+
+def run_dev_parameter_grid(
+    cfg: Dict[str, Any],
+    asset_df: pd.DataFrame,
+    factors_df: pd.DataFrame,
+) -> pd.DataFrame:
+    """Dev-ONLY plateau robustness grid (entry_threshold x stop_loss_pct). Never touches Holdout."""
+    import copy
+
+    dev_s, dev_e = cfg["splits"]["dev_start"], cfg["splits"]["dev_end"]
+    entries = (0.10, 0.14, 0.18, 0.22, 0.26)
+    stops = (1.5, 2.0, 2.5, 3.5, 4.5)
+    rows = []
+    for et in entries:
+        for sl in stops:
+            local = copy.deepcopy(cfg)
+            local["strategy"]["entry_threshold"] = et
+            local["strategy"]["stop_loss_pct"] = sl
+            res = BacktestEngine(local).run(asset_df, factors_df, dev_s, dev_e)
+            m = res["metrics"]
+            rows.append(
+                {
+                    "entry_threshold": et,
+                    "stop_loss_pct": sl,
+                    "dev_sharpe": round(m["Sharpe Ratio"], 3),
+                    "dev_return_pct": round(m["Total Return (%)"], 2),
+                    "dev_max_dd_pct": round(m["Max Drawdown (%)"], 2),
+                    "dev_trades": int(m["Total Trades"]),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def compute_vix_validation(
+    cfg: Dict[str, Any],
+    factors_df: pd.DataFrame,
+    decisions_df: pd.DataFrame,
+    root_dir: Path,
+) -> tuple[pd.DataFrame, Dict[str, Any]]:
+    """Cross-check internal causal volatility_regime against real CBOE ^VIX implied volatility."""
+    vix_path = root_dir / cfg["product"]["data_dir"] / "VIX_daily.csv"
+    if not vix_path.exists():
+        return pd.DataFrame(), {}
+    vix = pd.read_csv(vix_path)
+    vix["Date"] = pd.to_datetime(vix["Date"])
+    vix = vix.sort_values("Date").drop_duplicates(subset=["Date"], keep="last").set_index("Date")
+
+    dec = decisions_df.copy()
+    dec["date"] = pd.to_datetime(dec["date"])
+    dec = dec.set_index("date")
+    joined = pd.DataFrame(
+        {
+            "vix_close": vix["Close"],
+            "vol_regime": factors_df["volatility_regime"],
+            "rv20_pct": factors_df["_rv_20_ann_pct"],
+            "vetoed": dec["vetoed"],
+        }
+    ).loc[dec.index].dropna(subset=["vix_close", "vol_regime"])
+
+    if len(joined) < 30:
+        return pd.DataFrame(), {}
+
+    # Expected strong NEGATIVE correlation: higher VIX -> lower (more fearful) volatility_regime score
+    corr_vix_factor = float(joined["vix_close"].corr(joined["vol_regime"]))
+    corr_vix_rv = float(joined["vix_close"].corr(joined["rv20_pct"]))
+    veto_days = joined[joined["vetoed"] == 1]
+    calm_days = joined[joined["vetoed"] == 0]
+    summary = {
+        "corr_vix_vs_vol_regime": round(corr_vix_factor, 3),
+        "corr_vix_vs_rv20": round(corr_vix_rv, 3),
+        "avg_vix_when_vetoed": round(float(veto_days["vix_close"].mean()), 2) if len(veto_days) else 0.0,
+        "avg_vix_otherwise": round(float(calm_days["vix_close"].mean()), 2) if len(calm_days) else 0.0,
+        "veto_days_count": int(len(veto_days)),
+        "vix_gt_30_days": int((joined["vix_close"] >= 30.0).sum()),
+    }
+    return joined, summary

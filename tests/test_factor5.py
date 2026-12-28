@@ -8,7 +8,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from factor5.analytics import compute_regime_breakdown, run_monte_carlo_trades
+from factor5.analytics import (
+    compute_exit_forensics,
+    compute_regime_breakdown,
+    compute_relative_risk_metrics,
+    compute_vix_validation,
+    run_dev_parameter_grid,
+    run_monte_carlo_trades,
+)
 from factor5.cli import main as cli_main
 from factor5.config import apply_overrides, load_config
 from factor5.data import load_aligned_data, validate_ohlcv
@@ -257,15 +264,48 @@ def test_cost_monotonicity_and_diagnostics_on_real_data():
     corr_df, ic_df = compute_factor_diagnostics(asset, factors, cfg["splits"]["dev_start"], cfg["splits"]["dev_end"])
     assert corr_df.shape == (5, 5)
     assert len(ic_df) == 5
+    for col in ("ic_5d", "ic_20d", "ic_60d", "ic_120d"):
+        assert col in ic_df.columns
 
     regime_df = compute_regime_breakdown(r1["equity_curve"], factors)
     assert not regime_df.empty
     mc = run_monte_carlo_trades(r1["trades"], 100_000.0, iterations=200, seed=7)
     assert "max_dd_p50_pct" in mc
 
+    rr = compute_relative_risk_metrics(r1["equity_curve"], r1["trades"])
+    assert 0.0 <= rr["beta"] <= 1.0
+    assert rr["max_dd_duration_days"] >= 0
 
-def test_cli_explain_runs_cleanly(capsys):
+    ex_df = compute_exit_forensics(r1["trades"])
+    assert int(ex_df["count"].sum()) == len(r1["trades"])
+
+    # Exact penny reconciliation on full span
+    r_full = eng.run(asset, factors, cfg["splits"]["dev_start"], cfg["splits"]["holdout_end"])
+    sum_pnl = float(r_full["trades"]["pnl_dollars"].sum())
+    unr = float(r_full["open_position"]["unrealized_pnl_dollars"]) if r_full["open_position"] else 0.0
+    assert r_full["metrics"]["Final Portfolio ($)"] == pytest.approx(100_000.0 + sum_pnl + unr, abs=0.50)
+
+    vix_df, vix_summary = compute_vix_validation(cfg, factors, r_full["decisions"], root_dir=ROOT)
+    assert not vix_df.empty
+    assert vix_summary["corr_vix_vs_vol_regime"] < -0.3  # higher VIX -> lower vol_regime score
+
+
+def test_dev_parameter_grid_shape():
+    cfg = load_config(ROOT / "config/strategy.yaml")
+    asset, aux = load_aligned_data(cfg, root_dir=ROOT)
+    factors = compute_factors(asset, aux, cfg["factors"]["params"])
+    grid = run_dev_parameter_grid(cfg, asset, factors)
+    assert len(grid) == 25
+    assert {"entry_threshold", "stop_loss_pct", "dev_sharpe"}.issubset(grid.columns)
+
+
+def test_cli_explain_and_signal_run_cleanly(capsys):
     rc = cli_main(["explain", "--date", "2020-02-24", "--in-position"])
     assert rc == 0
     captured = capsys.readouterr().out
     assert "SELL" in captured and "credit_stress_spread" in captured
+
+    rc2 = cli_main(["signal"])
+    assert rc2 == 0
+    sig_out = capsys.readouterr().out
+    assert "Risk Plan" in sig_out and "Hard Stop" in sig_out

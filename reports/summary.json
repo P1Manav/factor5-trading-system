@@ -224,5 +224,59 @@
     "with_tbill_sweep_sharpe": 0.91,
     "avg_idle_cash_pct": 69.6
   },
+  "relative_risk": {
+    "beta": 0.117,
+    "alpha_ann_pct": 0.5,
+    "information_ratio": -0.637,
+    "ulcer_index": 4.73,
+    "max_dd_duration_days": 664,
+    "monthly_upside_capture_pct": 20.9,
+    "monthly_downside_capture_pct": 24.9,
+    "avg_exposure_pct": 30.4,
+    "max_exposure_pct": 73.0,
+    "avg_nonzero_exposure_pct": 57.1,
+    "max_win_streak": 4,
+    "max_loss_streak": 6
+  },
+  "vix_summary": {
+    "corr_vix_vs_vol_regime": -0.49,
+    "corr_vix_vs_rv20": 0.803,
+    "avg_vix_when_vetoed": 23.7,
+    "avg_vix_otherwise": 20.6,
+    "veto_days_count": 47,
+    "vix_gt_30_days": 150
+  },
+  "latest_signal": {
+    "date": "2026-12-24",
+    "close": 740.23,
+    "in_position": false,
+    "action": "STAY_OUT",
+    "score": 0.068,
+    "reason": "Score +0.068 < entry +0.18 | credit_stress_spread=+0.68 (c=+0.169); volatility_regime=-0.76 (c=-0.152); volume_conviction=+0.84 (c=+0.125); pullback_rsi=-0.27 (c=-0.041); trend_regime=-0.13 (c=-0.033)",
+    "factor_values": {
+      "trend_regime": -0.1338,
+      "pullback_rsi": -0.2712,
+      "volatility_regime": -0.7619,
+      "volume_conviction": 0.8363,
+      "credit_stress_spread": 0.6763
+    },
+    "contributions": {
+      "trend_regime": -0.0335,
+      "pullback_rsi": -0.0407,
+      "volatility_regime": -0.1524,
+      "volume_conviction": 0.1254,
+      "credit_stress_spread": 0.1691
+    },
+    "suggested_stop_price": 721.72,
+    "suggested_trail_trigger": 784.64
+  },
+  "reconciliation": {
+    "initial_capital": 100000.0,
+    "sum_closed_pnl": 14774.34,
+    "open_unrealized_pnl": 0.0,
+    "final_equity": 114774.33,
+    "rounding_diff": -0.01,
+    "passed": true
+  },
   "open_position_full": null
 }
