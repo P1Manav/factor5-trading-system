@@ -166,10 +166,16 @@ def cmd_explain(args: argparse.Namespace) -> int:
     factors_df = compute_factors(asset_df, aux_df, cfg["factors"]["params"])
 
     target = pd.Timestamp(args.date)
+    if target > asset_df.index[-1]:
+        raise ValueError(
+            f"Future date {args.date} is beyond latest dataset bar {asset_df.index[-1].date()}"
+        )
+    if target < asset_df.index[0]:
+        raise ValueError(
+            f"Date {args.date} precedes dataset start {asset_df.index[0].date()}"
+        )
     if target not in asset_df.index:
         nearest = asset_df.index[asset_df.index <= target]
-        if len(nearest) == 0:
-            raise ValueError(f"Date {args.date} precedes dataset start {asset_df.index[0].date()}")
         target = nearest[-1]
         print(f"[INFO] Non-trading date; showing prior session {target.date()}")
 

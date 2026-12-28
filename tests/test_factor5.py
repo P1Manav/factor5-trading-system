@@ -257,10 +257,20 @@ def test_cost_monotonicity_and_diagnostics_on_real_data():
     asset, aux = load_aligned_data(cfg, root_dir=ROOT)
     factors = compute_factors(asset, aux, cfg["factors"]["params"])
     eng = BacktestEngine(cfg)
-    r0 = eng.run(asset, factors, cfg["splits"]["dev_start"], cfg["splits"]["dev_end"], cost_multiplier=0.0)
-    r1 = eng.run(asset, factors, cfg["splits"]["dev_start"], cfg["splits"]["dev_end"], cost_multiplier=1.0)
-    r3 = eng.run(asset, factors, cfg["splits"]["dev_start"], cfg["splits"]["dev_end"], cost_multiplier=3.0)
+    # With stops/limits disabled, higher transaction costs strictly reduce net return
+    cfg_nostop = copy.deepcopy(cfg)
+    cfg_nostop["strategy"]["stop_loss_pct"] = 99.0
+    cfg_nostop["strategy"]["trailing_activation_pct"] = 999.0
+    cfg_nostop["targets_and_limits"]["daily_loss_limit_pct"] = 999.0
+    cfg_nostop["targets_and_limits"]["monthly_loss_limit_pct"] = 999.0
+    cfg_nostop["targets_and_limits"]["max_overall_drawdown_pct"] = 999.0
+    eng_ns = BacktestEngine(cfg_nostop)
+    r0 = eng_ns.run(asset, factors, cfg["splits"]["dev_start"], cfg["splits"]["dev_end"], cost_multiplier=0.0)
+    r1 = eng_ns.run(asset, factors, cfg["splits"]["dev_start"], cfg["splits"]["dev_end"], cost_multiplier=1.0)
+    r3 = eng_ns.run(asset, factors, cfg["splits"]["dev_start"], cfg["splits"]["dev_end"], cost_multiplier=3.0)
     assert r0["metrics"]["Total Return (%)"] >= r1["metrics"]["Total Return (%)"] >= r3["metrics"]["Total Return (%)"]
+
+    r1 = eng.run(asset, factors, cfg["splits"]["dev_start"], cfg["splits"]["dev_end"], cost_multiplier=1.0)
 
     corr_df, ic_df = compute_factor_diagnostics(asset, factors, cfg["splits"]["dev_start"], cfg["splits"]["dev_end"])
     assert corr_df.shape == (5, 5)
@@ -307,11 +317,113 @@ def test_dev_parameter_grid_and_risk_layer():
     assert full_dd > unrisked_dd  # less negative = smaller drawdown
 
 
+def test_daily_loss_pause_blocks_next_open():
+    """A daily loss >= limit at close t MUST block the BUY that would fill at open t+1."""
+    cfg = copy.deepcopy(load_config(ROOT / "config/strategy.yaml"))
+    cfg["costs"]["commission_pct"] = 0.0
+    cfg["costs"]["slippage_bps"] = 0.0
+    cfg["strategy"]["stop_loss_pct"] = 10.0
+    cfg["strategy"]["risk_per_trade_pct"] = 10.0
+    cfg["targets_and_limits"]["daily_loss_limit_pct"] = 1.5
+    cfg["targets_and_limits"]["monthly_loss_limit_pct"] = 99.0
+    cfg["targets_and_limits"]["max_overall_drawdown_pct"] = 99.0
+
+    # Bar 0: signal BUY -> fills bar 1 Open @ 100
+    # Bar 1: drops to Close 97 (-2.85% equity drop!) AND signal SELL -> closes bar 2 Open
+    # Bar 2: signal BUY at bar 2 Close after a -2% day on bar 2? Better: bar 1 triggers daily pause AND exits via stop
+    idx = pd.bdate_range("2024-05-01", periods=5)
+    asset = pd.DataFrame(
+        {
+            "Open": [100.0, 100.0, 100.0, 100.0, 100.0],
+            "High": [101.0, 101.0, 101.0, 101.0, 101.0],
+            "Low": [99.0, 88.0, 99.0, 99.0, 99.0],  # Bar 1 intraday hits 10% stop -> exits @ 90 (-10% daily!)
+            "Close": [100.0, 90.0, 100.0, 100.0, 100.0],
+            "Volume": [1e6] * 5,
+        },
+        index=idx,
+    )
+    cfg["strategy"]["stop_cooldown_days"] = 0  # Isolate daily_loss_limit from stop cooldown!
+    fac = pd.DataFrame({k: [0.9, 0.9, 0.9, 0.9, 0.9] for k in FACTOR_NAMES}, index=idx)
+    res = BacktestEngine(cfg).run(asset, fac, idx[0].strftime("%Y-%m-%d"), idx[-1].strftime("%Y-%m-%d"))
+    # Bar 1 close must show daily_loss_limit_cooldown vetoing bar 2 Open entry!
+    d1 = res["decisions"].iloc[1]
+    assert d1["vetoed"] == 1
+    assert "daily_loss_limit_cooldown" in d1["reason"]
+    # Bar 2 is flat with 0% daily loss -> allowed to queue BUY for bar 3 Open
+    assert res["open_position"] is not None
+    assert res["open_position"]["entry_date"] == idx[3].strftime("%Y-%m-%d")
+
+
+def test_monthly_loss_pause_blocks_rest_of_month():
+    cfg = copy.deepcopy(load_config(ROOT / "config/strategy.yaml"))
+    cfg["costs"]["commission_pct"] = 0.0
+    cfg["costs"]["slippage_bps"] = 0.0
+    cfg["strategy"]["stop_loss_pct"] = 6.0
+    cfg["strategy"]["risk_per_trade_pct"] = 6.0
+    cfg["strategy"]["stop_cooldown_days"] = 0
+    cfg["targets_and_limits"]["daily_loss_limit_pct"] = 99.0
+    cfg["targets_and_limits"]["monthly_loss_limit_pct"] = 5.0
+    cfg["targets_and_limits"]["max_overall_drawdown_pct"] = 99.0
+
+    # Days 0-3 in May, Day 4 in June
+    idx = pd.to_datetime(["2024-05-28", "2024-05-29", "2024-05-30", "2024-05-31", "2024-06-03", "2024-06-04"])
+    asset = pd.DataFrame(
+        {
+            "Open": [100.0, 100.0, 100.0, 100.0, 100.0, 100.0],
+            "High": [101.0, 101.0, 101.0, 101.0, 101.0, 101.0],
+            "Low": [99.0, 93.0, 99.0, 99.0, 99.0, 99.0],  # May 29 stops out -6% -> pauses rest of May!
+            "Close": [100.0, 94.0, 100.0, 100.0, 100.0, 100.0],
+            "Volume": [1e6] * 6,
+        },
+        index=idx,
+    )
+    fac = pd.DataFrame({k: [0.9] * 6 for k in FACTOR_NAMES}, index=idx)
+    res = BacktestEngine(cfg).run(asset, fac, "2024-05-28", "2024-06-04")
+    # Blocked on May 29, 30, 31; unblocked on June 3 (enters June 4 Open)
+    assert "monthly_loss_limit" in res["decisions"].iloc[1]["reason"]
+    assert "monthly_loss_limit" in res["decisions"].iloc[2]["reason"]
+    assert "monthly_loss_limit" in res["decisions"].iloc[3]["reason"]
+    assert res["decisions"].iloc[4]["action"] == "BUY"
+
+
+def test_sortino_true_downside_deviation_and_first_period_targets():
+    from factor5.engine import compute_portfolio_metrics
+    import numpy as np
+
+    pv = pd.Series([100.0, 102.0, 101.0, 103.0, 102.0])
+    m = compute_portfolio_metrics(pv, 100.0, num_trades=1)
+    rets = np.diff(pv.values) / pv.values[:-1]
+    dd = np.sqrt(np.mean(np.minimum(rets, 0.0) ** 2))
+    expected_sortino = (np.mean(rets) / dd) * np.sqrt(252.0)
+    assert m["Sortino Ratio"] == pytest.approx(expected_sortino, rel=1e-3)
+
+    # First week and first month must be counted (not dropped by pct_change().dropna())
+    cfg = load_config(ROOT / "config/strategy.yaml")
+    asset, aux = load_aligned_data(cfg, root_dir=ROOT)
+    factors = compute_factors(asset, aux, cfg["factors"]["params"])
+    res = BacktestEngine(cfg).run(asset, factors, "2020-01-01", "2020-03-31")
+    assert res["targets"]["monthly"]["periods"] == 3  # Jan, Feb, Mar
+
+
+def test_adj_close_dividend_scaling_applied():
+    cfg = load_config(ROOT / "config/strategy.yaml")
+    raw_a, raw_x = load_aligned_data(cfg, root_dir=ROOT, adjust_dividends=False)
+    adj_a, adj_x = load_aligned_data(cfg, root_dir=ROOT, adjust_dividends=True)
+    # Historical SPY and HYG adjusted closes are strictly lower than unadjusted in 2019
+    assert adj_a["Close"].iloc[0] < raw_a["Close"].iloc[0]
+    assert adj_x["HYG_Close"].iloc[0] < raw_x["HYG_Close"].iloc[0]
+    # OHLC invariants preserved
+    validate_ohlcv(adj_a, label="adj_SPY")
+
+
 def test_cli_explain_and_signal_run_cleanly(capsys):
     rc = cli_main(["explain", "--date", "2020-02-24", "--in-position"])
     assert rc == 0
     captured = capsys.readouterr().out
     assert "SELL" in captured and "credit_stress_spread" in captured
+
+    with pytest.raises(ValueError, match="Future date"):
+        cli_main(["explain", "--date", "2099-01-01"])
 
     rc2 = cli_main(["signal"])
     assert rc2 == 0

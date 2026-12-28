@@ -88,7 +88,12 @@ def fetch_yahoo_daily(symbol: str, start: str, end: str) -> pd.DataFrame:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Download daily OHLCV CSVs into data/")
-    parser.add_argument("--symbols", nargs="+", default=["QQQ", "IWM"], help="Ticker symbols")
+    parser.add_argument(
+        "--symbols",
+        nargs="+",
+        default=["SPY", "HYG", "IEF", "^VIX", "QQQ", "IWM"],
+        help="Ticker symbols (default: all 6 project files)",
+    )
     parser.add_argument("--start", default="2019-01-01", help="Start date YYYY-MM-DD")
     parser.add_argument("--end", default=dt.date.today().isoformat(), help="End date YYYY-MM-DD")
     args = parser.parse_args()

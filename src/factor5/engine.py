@@ -54,12 +54,9 @@ def compute_portfolio_metrics(equity: pd.Series, initial_capital: float, num_tra
     vol = float(np.std(rets, ddof=1) * np.sqrt(252.0) * 100.0) if len(rets) > 1 else 0.0
     sharpe = float((np.mean(rets) / np.std(rets, ddof=1)) * np.sqrt(252.0)) if np.std(rets, ddof=1) > 0 else 0.0
 
-    downside = rets[rets < 0.0]
-    sortino = (
-        float((np.mean(rets) / np.std(downside, ddof=1)) * np.sqrt(252.0))
-        if len(downside) > 1 and np.std(downside, ddof=1) > 0
-        else 0.0
-    )
+    downside_sq = np.minimum(rets, 0.0) ** 2
+    downside_dev = float(np.sqrt(np.mean(downside_sq)))
+    sortino = float((np.mean(rets) / downside_dev) * np.sqrt(252.0)) if downside_dev > 0 else 0.0
 
     cummax = np.maximum.accumulate(pv)
     dd = ((pv - cummax) / cummax) * 100.0
@@ -174,7 +171,6 @@ class BacktestEngine:
         current_month: Optional[tuple[int, int]] = None
         month_start_equity = init_cap
         month_paused = False
-        daily_pause_next_day = False
         cooldown_left = 0
         halted = False
         halt_date: Optional[str] = None
@@ -380,7 +376,7 @@ class BacktestEngine:
                 blocked_reason = f"circuit_breaker_since_{halt_date}"
             elif month_paused:
                 blocked_reason = f"monthly_loss_limit_{mtd_ret_pct:.2f}%"
-            elif daily_pause_next_day:
+            elif daily_pause_this_close:
                 blocked_reason = "daily_loss_limit_cooldown"
             elif cooldown_left > 0:
                 blocked_reason = f"stop_loss_cooldown_{cooldown_left}d"
@@ -441,7 +437,6 @@ class BacktestEngine:
 
             if cooldown_left > 0:
                 cooldown_left -= 1
-            daily_pause_next_day = daily_pause_this_close
             prev_equity = equity
 
         open_position = None
@@ -507,7 +502,7 @@ class BacktestEngine:
             "slippage_bps": slip_rate * 10_000.0,
             "metrics": metrics,
             "benchmark_metrics": bh_metrics,
-            "targets": self._target_summary(eq_df, limit_events),
+            "targets": self._target_summary(eq_df, init_cap, limit_events),
             "equity_curve": eq_df,
             "trades": trades_df,
             "decisions": decisions_df,
@@ -515,14 +510,28 @@ class BacktestEngine:
             "open_position": open_position,
         }
 
-    def _target_summary(self, eq_df: pd.DataFrame, limit_events: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _target_summary(
+        self,
+        eq_df: pd.DataFrame,
+        init_cap: float,
+        limit_events: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
         d_tgt = float(self.limits["daily_profit_target_pct"])
         w_tgt = float(self.limits["weekly_profit_target_pct"])
         m_tgt = float(self.limits["monthly_profit_target_pct"])
 
-        d_ret = eq_df["equity"].pct_change().dropna() * 100.0
-        w_ret = eq_df["equity"].resample("W-FRI").last().pct_change().dropna() * 100.0
-        m_ret = eq_df["equity"].resample("ME").last().pct_change().dropna() * 100.0
+        # Include first day/week/month by anchoring returns to initial_capital
+        d_series = eq_df["equity"].astype(float)
+        d_prev = d_series.shift(1).fillna(init_cap)
+        d_ret = ((d_series / d_prev) - 1.0) * 100.0
+
+        w_end = d_series.resample("W-FRI").last().dropna()
+        w_prev = w_end.shift(1).fillna(init_cap)
+        w_ret = ((w_end / w_prev) - 1.0) * 100.0
+
+        m_end = d_series.resample("ME").last().dropna()
+        m_prev = m_end.shift(1).fillna(init_cap)
+        m_ret = ((m_end / m_prev) - 1.0) * 100.0
 
         def _pack(s: pd.Series, tgt: float) -> Dict[str, Any]:
             if len(s) == 0:

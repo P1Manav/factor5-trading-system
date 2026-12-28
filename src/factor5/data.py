@@ -43,8 +43,13 @@ def validate_ohlcv(df: pd.DataFrame, label: str = "dataset") -> List[str]:
     return warnings
 
 
-def read_ohlcv_csv(path: Path) -> pd.DataFrame:
-    """Read a daily OHLCV CSV, sort ascending, deduplicate, and validate."""
+def read_ohlcv_csv(path: Path, adjust_dividends: bool = True) -> pd.DataFrame:
+    """Read a daily OHLCV CSV, sort ascending, deduplicate, adjust OHLC for dividends, and validate.
+
+    When adjust_dividends=True and 'Adj Close' is present, scales Open/High/Low/Close by
+    (Adj Close / Close) so total-return dividends and bond coupon distributions are included
+    consistently across equity prices, benchmarks, and cross-asset ratios (HYG/IEF).
+    """
     if not path.exists():
         raise FileNotFoundError(
             f"Missing data file: {path}. Fetch it with `python scripts/fetch_data.py`."
@@ -54,9 +59,30 @@ def read_ohlcv_csv(path: Path) -> pd.DataFrame:
         raise ValueError(f"{path.name}: missing required 'Date' column")
     df["Date"] = pd.to_datetime(df["Date"])
     df = df.sort_values("Date").drop_duplicates(subset=["Date"], keep="last").set_index("Date")
-    df = df[list(REQUIRED_OHLCV)].astype(float)
-    validate_ohlcv(df, label=path.name)
-    return df
+
+    if adjust_dividends:
+        if "Adj Close" not in df.columns:
+            raise ValueError(f"{path.name}: missing required 'Adj Close' column for total-return adjustment")
+        close = pd.to_numeric(df["Close"], errors="coerce").astype(float)
+        adj_close = pd.to_numeric(df["Adj Close"], errors="coerce").astype(float)
+        if close.isna().any() or adj_close.isna().any() or (close <= 0).any() or (adj_close <= 0).any():
+            raise ValueError(f"{path.name}: invalid Close or Adj Close values for adjustment")
+        adj_factor = adj_close / close
+        out = pd.DataFrame(
+            {
+                "Open": df["Open"].astype(float) * adj_factor,
+                "High": df["High"].astype(float) * adj_factor,
+                "Low": df["Low"].astype(float) * adj_factor,
+                "Close": adj_close,
+                "Volume": df["Volume"].astype(float),
+            },
+            index=df.index,
+        )
+    else:
+        out = df[list(REQUIRED_OHLCV)].astype(float)
+
+    validate_ohlcv(out, label=path.name)
+    return out
 
 
 def load_aligned_data(
@@ -64,6 +90,7 @@ def load_aligned_data(
     root_dir: Optional[Path] = None,
     symbol_override: Optional[str] = None,
     min_bars: int = 504,
+    adjust_dividends: bool = True,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Load primary equity/ETF OHLCV and cross-asset credit/treasury closes.
 
@@ -75,9 +102,9 @@ def load_aligned_data(
     credit_sym = cfg["product"]["credit_risk_symbol"].upper()
     treasury_sym = cfg["product"]["treasury_symbol"].upper()
 
-    asset_df = read_ohlcv_csv(data_dir / f"{sym}_daily.csv")
-    credit_df = read_ohlcv_csv(data_dir / f"{credit_sym}_daily.csv")
-    treasury_df = read_ohlcv_csv(data_dir / f"{treasury_sym}_daily.csv")
+    asset_df = read_ohlcv_csv(data_dir / f"{sym}_daily.csv", adjust_dividends=adjust_dividends)
+    credit_df = read_ohlcv_csv(data_dir / f"{credit_sym}_daily.csv", adjust_dividends=adjust_dividends)
+    treasury_df = read_ohlcv_csv(data_dir / f"{treasury_sym}_daily.csv", adjust_dividends=adjust_dividends)
 
     common_idx = (
         asset_df.index.intersection(credit_df.index)
