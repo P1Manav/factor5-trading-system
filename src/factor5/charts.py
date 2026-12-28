@@ -130,7 +130,7 @@ def _render_suite(
     ax1.plot(eq_df.index, eq_df["equity"], color=pal["accent"], lw=1.9, label="Factor5 net of costs")
     if "em_equity" in eq_df.columns:
         avg_exp = float(eq_df["exposure_pct"].mean())
-        ax1.plot(eq_df.index, eq_df["em_equity"], color=pal["pos"], lw=1.25, ls="-.", alpha=0.9, label=f"Exposure-matched ({avg_exp:.1f}% {sym})")
+        ax1.plot(eq_df.index, eq_df["em_equity"], color=pal["warn"], lw=1.25, ls="-.", alpha=0.92, label=f"Exposure-matched ({avg_exp:.1f}% {sym})")
     ax1.plot(eq_df.index, eq_df["bh_equity"], color=pal["secondary"], lw=1.15, ls="--", label=f"{sym} buy and hold")
     ax1.axvspan(ho_ts, eq_df.index[-1], color=pal["holdout_fill"], alpha=0.09, label="Holdout 2025–2026 (seen)")
     ax1.axvline(ho_ts, color=pal["holdout_line"], ls=":", lw=1.0, alpha=0.8)

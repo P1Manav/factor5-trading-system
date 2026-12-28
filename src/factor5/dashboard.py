@@ -77,6 +77,9 @@ def _clean_table(
             elif ftype == "pct":
                 fv = float(v)
                 txt = f"{fv:.1f}%"
+            elif ftype == "pct3":
+                fv = float(v)
+                txt = f"{fv:.3f}%"
             elif ftype == "spct":
                 fv = float(v)
                 txt = f"{fv:+.2f}%"
@@ -341,7 +344,7 @@ def build_dashboard_html(
         cost_df,
         [
             ("cost_multiplier", "Multiplier", "text"),
-            ("commission_pct_side", "Comm / side", "pct"),
+            ("commission_pct_side", "Comm / side", "pct3"),
             ("slippage_bps_side", "Slip bps", "f2"),
             ("round_trip_bps", "Round-trip bps", "f2"),
             ("total_return_pct", "Return", "spct"),
@@ -350,8 +353,11 @@ def build_dashboard_html(
             ("commissions_usd", "Fees paid", "money"),
         ],
     )
+    cross_clean = cross_df.copy()
+    if "role" in cross_clean.columns:
+        cross_clean["role"] = cross_clean["role"].replace({"Untuned Check": "Untuned check"})
     cross_tbl = _clean_table(
-        cross_df,
+        cross_clean,
         [
             ("symbol", "Symbol", "text"),
             ("role", "Role", "text"),
@@ -744,7 +750,7 @@ def build_dashboard_html(
     border-bottom: 1px solid var(--line);
     margin-bottom: 8px;
   }}
-  .inspector-meta {{ font-size: 12px; color: var(--sub); margin: 12px 0 0; line-height: 1.55; }}
+  .inspector-meta {{ font-size: 12px; color: var(--sub); margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); line-height: 1.55; }}
   .inspector-meta b {{ font-weight: 500; color: var(--text); }}
 
   /* Stat list */
@@ -1025,8 +1031,10 @@ def build_dashboard_html(
             <thead><tr><th>Segment / Period</th><th class="num">Target</th><th class="num">Avg actual</th><th class="num">Hits</th><th class="num">Hit rate</th></tr></thead>
             <tbody>
               <tr><td>Dev &middot; Daily</td><td class="num">+{td_s['daily']['target_pct']:.2f}%</td><td class="num">{td_s['daily']['avg_return_pct']:+.3f}%</td><td class="num">{td_s['daily']['hit_count']}/{td_s['daily']['periods']}</td><td class="num">{td_s['daily']['hit_rate_pct']:.1f}%</td></tr>
+              <tr><td>Dev &middot; Weekly</td><td class="num">+{td_s['weekly']['target_pct']:.2f}%</td><td class="num">{td_s['weekly']['avg_return_pct']:+.3f}%</td><td class="num">{td_s['weekly']['hit_count']}/{td_s['weekly']['periods']}</td><td class="num">{td_s['weekly']['hit_rate_pct']:.1f}%</td></tr>
               <tr><td>Dev &middot; Monthly</td><td class="num">+{td_s['monthly']['target_pct']:.2f}%</td><td class="num">{td_s['monthly']['avg_return_pct']:+.3f}%</td><td class="num">{td_s['monthly']['hit_count']}/{td_s['monthly']['periods']}</td><td class="num">{td_s['monthly']['hit_rate_pct']:.1f}%</td></tr>
               <tr><td>Holdout &middot; Daily</td><td class="num">+{th_s['daily']['target_pct']:.2f}%</td><td class="num">{th_s['daily']['avg_return_pct']:+.3f}%</td><td class="num">{th_s['daily']['hit_count']}/{th_s['daily']['periods']}</td><td class="num">{th_s['daily']['hit_rate_pct']:.1f}%</td></tr>
+              <tr><td>Holdout &middot; Weekly</td><td class="num">+{th_s['weekly']['target_pct']:.2f}%</td><td class="num">{th_s['weekly']['avg_return_pct']:+.3f}%</td><td class="num">{th_s['weekly']['hit_count']}/{th_s['weekly']['periods']}</td><td class="num">{th_s['weekly']['hit_rate_pct']:.1f}%</td></tr>
               <tr><td>Holdout &middot; Monthly</td><td class="num">+{th_s['monthly']['target_pct']:.2f}%</td><td class="num">{th_s['monthly']['avg_return_pct']:+.3f}%</td><td class="num">{th_s['monthly']['hit_count']}/{th_s['monthly']['periods']}</td><td class="num">{th_s['monthly']['hit_rate_pct']:.1f}%</td></tr>
               <tr><td>Full &middot; Daily</td><td class="num">+{tf['daily']['target_pct']:.2f}%</td><td class="num">{tf['daily']['avg_return_pct']:+.3f}%</td><td class="num">{tf['daily']['hit_count']}/{tf['daily']['periods']}</td><td class="num">{tf['daily']['hit_rate_pct']:.1f}%</td></tr>
               <tr><td>Full &middot; Weekly</td><td class="num">+{tf['weekly']['target_pct']:.2f}%</td><td class="num">{tf['weekly']['avg_return_pct']:+.3f}%</td><td class="num">{tf['weekly']['hit_count']}/{tf['weekly']['periods']}</td><td class="num">{tf['weekly']['hit_rate_pct']:.1f}%</td></tr>
@@ -1038,11 +1046,13 @@ def build_dashboard_html(
         <div class="card">
           <h2 class="card-title" style="margin-bottom: 8px;">Risk and resampling summary</h2>
           <ul class="kv-list">
-            <li><span class="kv-k">Beta / Ulcer index / Max DD duration</span><span class="kv-v">{rr.get('beta',0)} / {rr.get('ulcer_index',0)} / {rr.get('max_dd_duration_days',0)}d</span></li>
+            <li><span class="kv-k">Market beta vs {_esc(sym)}</span><span class="kv-v">{rr.get('beta',0)}</span></li>
+            <li><span class="kv-k">Ulcer index</span><span class="kv-v">{rr.get('ulcer_index',0)}</span></li>
+            <li><span class="kv-k">Max drawdown duration</span><span class="kv-v">{rr.get('max_dd_duration_days',0)} trading days</span></li>
             <li><span class="kv-k">Monthly capture (up / down vs B&amp;H)</span><span class="kv-v">{rr.get('monthly_upside_capture_pct',0)}% / {rr.get('monthly_downside_capture_pct',0)}%</span></li>
             <li><span class="kv-k">Longest streak (win / loss)</span><span class="kv-v">{rr.get('max_win_streak',0)} / {rr.get('max_loss_streak',0)} trades</span></li>
             <li><span class="kv-k">Holdout Sharpe 95% CI (n={int(hm['Total Trades'])} trades)</span><span class="kv-v">{bs_ho.get('strategy_sharpe_ci95')}</span></li>
-            <li><span class="kv-k">Full Sharpe 95% CI (vs B&amp;H)</span><span class="kv-v">{bs.get('strategy_sharpe_ci95')}</span></li>
+            <li><span class="kv-k">Full Sharpe 95% CI</span><span class="kv-v">{bs.get('strategy_sharpe_ci95')}</span></li>
             <li><span class="kv-k">Monte Carlo max DD (p50 / p5 worst)</span><span class="kv-v">{mc.get('max_dd_p50_pct',0):.2f}% / {mc.get('max_dd_p5_worst_pct',0):.2f}%</span></li>
           </ul>
         </div>
@@ -1125,7 +1135,7 @@ def build_dashboard_html(
         <ul class="kv-list">
           <li><span class="kv-k">Average idle cash balance</span><span class="kv-v">{cy.get('avg_idle_cash_pct',0):.1f}%</span></li>
           <li><span class="kv-k">Core baseline (0% idle cash)</span><span class="kv-v">{cy.get('core_0pct_return_pct',0):+.2f}%</span></li>
-          <li><span class="kv-k">With {cy.get('annual_yield_pct',4.0):.1f}% annualized T-bill sweep</span><span class="kv-v">{cy.get('with_tbill_sweep_return_pct',0):+.2f}% (Sharpe {cy.get('with_tbill_sweep_sharpe',0):.3f})</span></li>
+          <li><span class="kv-k">Illustrative flat {cy.get('annual_yield_pct',4.0):.1f}% sweep (actual rates ~0%–5% across 2020–2026)</span><span class="kv-v">{cy.get('with_tbill_sweep_return_pct',0):+.2f}% (Sharpe {cy.get('with_tbill_sweep_sharpe',0):.3f})</span></li>
         </ul>
       </div>
     </section>
@@ -1271,7 +1281,7 @@ function showTrade(id) {{
     </div>
     ${{bars}}
     <p class="inspector-meta"><b>Entry:</b> ${{esc(t.entry_reason)}}</p>
-    <p class="inspector-meta" style="margin-top:6px;"><b>Exit (${{esc(exitLabel(t.exit_type))}}):</b> ${{esc(t.exit_reason)}}</p>
+    <p class="inspector-meta" style="margin-top:6px; padding-top:0; border-top:none;"><b>Exit (${{esc(exitLabel(t.exit_type))}}):</b> ${{esc(t.exit_reason)}}</p>
   `;
 }}
 
